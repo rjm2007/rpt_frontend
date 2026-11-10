@@ -177,6 +177,10 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
   // snapshot is only owners and counts, so it is polled less often.
   const slowSnapshot = pathname.startsWith('/leads');
   const accountMenu = useRef<HTMLDetailsElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const topMenuButton = useRef<HTMLButtonElement>(null);
+  // Under 768px the rail is gone: the menu button sits in the top bar and the nav is a drawer.
+  const [phoneViewport, setPhoneViewport] = useState(false);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 980px)');
@@ -184,6 +188,37 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     update(); media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const update = () => setPhoneViewport(media.matches);
+    update(); media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  // The open drawer closes on a page change and on Escape, and keeps Tab inside itself.
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- a page change closes the drawer
+  useEffect(() => { setMobileMenuOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const node = sidebar.current;
+    node?.querySelector<HTMLElement>('nav a[aria-current="page"], nav a')?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+        (window.matchMedia('(max-width: 767px)').matches ? topMenuButton.current : node?.querySelector<HTMLElement>('.menu-button'))?.focus();
+        return;
+      }
+      if (event.key !== 'Tab' || !node) return;
+      const items = [...node.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')].filter((item) => item.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (!node.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+      else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileMenuOpen]);
 
   // The clinic picker is remembered like the theme, so a reload or a lead opened in a new tab keeps it.
   useEffect(() => {
@@ -368,7 +403,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
   return (
     <div className={`app-shell ${menuOpen ? '' : 'is-collapsed'} ${mobileMenuOpen ? 'mobile-menu-open' : ''}`}>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <aside className="sidebar">
+      <aside className="sidebar" id="primary-sidebar" ref={sidebar} inert={phoneViewport && !mobileMenuOpen}>
         <div className="sidebar-header">
           <Link href="/" className="brand-mark" aria-label="Rausch Physical Therapy home"><span>R</span></Link>
           <button className="menu-button" type="button" onClick={toggleNavigation}
@@ -381,6 +416,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
       {mobileMenuOpen && <button className="nav-scrim" type="button" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} />}
       <div className="workspace">
         <header className="topbar">
+          <button className="topbar-menu-button" type="button" ref={topMenuButton} onClick={() => setMobileMenuOpen((current) => !current)} aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileMenuOpen} aria-controls="primary-sidebar"><MobileMenuIcon open={false} />{reviewCount > 0 && <em className="nav-count" aria-hidden="true">{reviewCount > 99 ? '99+' : reviewCount}</em>}</button>
           <Link href="/" className="client-logo" aria-label="Rausch Physical Therapy & Wellness home"><span className="sr-only">Rausch Physical Therapy & Wellness</span></Link>
           <div className="product-name">{activeLabel}</div>
           <div className="top-actions">
@@ -444,18 +480,18 @@ function Skeleton({ w = '100%', h = 14 }: { w?: string; h?: number }) {
   return <span className="skeleton" style={{ width: w, height: h }} aria-hidden="true" />;
 }
 
-function SkeletonBoard() {
-  // Mirrors the real board so the layout does not jump when data lands.
-  return <section className="pipeline" aria-busy="true" aria-label="Loading leads">
-    {(['new','cadence','attention','booked','closed'] as LeadStage[]).map((stage,column)=>
-      <article className={`pipeline-column ${stage}`} key={stage}>
-        <header><StatusGlyph stage={stage} /><h2>{statusMeta[stage].label}</h2><small>–</small></header>
+function SkeletonBoard({ stage }: { stage: LeadStage | null }) {
+  // Mirrors the real board (and its phone column picker) so the layout does not jump when data lands.
+  return <>{!stage && <div className="column-picker" aria-hidden="true">{BOARD_STAGES.map((item) => <button className={`${item} ${item === 'new' ? 'selected' : ''}`} type="button" tabIndex={-1} key={item}><StatusGlyph stage={item} size="compact" /><span>{statusMeta[item].label}</span><small>–</small></button>)}</div>}<section className="pipeline" aria-busy="true" aria-label="Loading leads">
+    {(['new','cadence','attention','booked','closed'] as LeadStage[]).map((item,column)=>
+      <article className={`pipeline-column ${item} ${item === (stage ?? 'new') ? 'is-picked' : ''}`} key={item}>
+        <header><StatusGlyph stage={item} /><h2>{statusMeta[item].label}</h2><small>–</small></header>
         <div className="lead-stack">{Array.from({length: column===1?3:1}).map((_,row)=>
           <div className="lead-card skeleton-card" key={row}>
             <Skeleton w="62%" h={17} /><Skeleton w="45%" /><Skeleton w="52%" h={24} /><Skeleton w="80%" />
           </div>)}</div>
       </article>)}
-  </section>;
+  </section></>;
 }
 
 function SkeletonTiles() {
@@ -644,6 +680,9 @@ function LeadBoard({ owner, owners, onOwner, search, location, stage, views, sea
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<LeadStage | null>(null);
   const [moving, setMoving] = useState(false);
+  // On a phone the board shows one column at a time (CSS hides the rest); the picker keeps every count.
+  const [picked, setPicked] = useState<LeadStage>('new');
+  const shown = stage ?? picked;
   const columns = board?.key === key ? board.columns : null;
   const loaded = useRef<{ key: string; columns: BoardColumns | null } | null>(null);
   useEffect(() => { loaded.current = board; }, [board]);
@@ -755,7 +794,7 @@ The remaining schedule is discarded and a new cadence begins from today. They wi
   }
   return <><PageTitle title="Leads" subtitle="Select a lead to open their workspace." tools={<>{views}{searchBox}<SelectMenu className="filter-control" ariaLabel="Filter leads by owner" value={owner} onChange={onOwner} options={owners.map((item) => ({ value: item, label: item }))} /></>} />
     {stage && <div className="active-filter">Showing {statusMeta[stage].label} leads <Link href="/leads">Clear filter</Link></div>}
-    {board?.key === key && !columns ? <Panel><Empty title="Leads could not be loaded" body="Check the connection, then try again." /></Panel> : !columns ? <SkeletonBoard /> : !BOARD_STAGES.some((column) => columns[column].total) ? <Panel><Empty title="No matching leads" body="Try another owner, location, or search term." /></Panel> : <section className="pipeline paged">{BOARD_STAGES.map((column) => { const { rows, total } = columns[column]; return <article className={`pipeline-column ${column} ${over === column ? 'drop-target' : ''} ${total ? '' : 'is-empty'}`} key={column} onDragOver={(event) => { if (!dragging) return; event.preventDefault(); setOver(column); }} onDragLeave={() => setOver((current) => current === column ? null : current)} onDrop={(event) => { event.preventDefault(); void drop(column); }}><header><StatusGlyph stage={column} /><h2 title={statusMeta[column].label}>{statusMeta[column].label}</h2><small>{total.toLocaleString()}</small></header><div className="lead-stack" onScroll={(event) => { const node = event.currentTarget; if (shouldLoadMore(node.scrollTop, node.clientHeight, node.scrollHeight, rows.length, total)) void loadMore(column); }}>{rows.map((lead) => <LeadCard lead={lead} key={lead.id} onOpen={() => router.push(`/leads/${lead.id}`)} dragging={dragging === lead.id} onDragStart={() => setDragging(lead.id)} onDragEnd={() => { setDragging(null); setOver(null); }} />)}{loading[column] && <>{[0, 1].map((item) => <div className="lead-card skeleton-card" key={`more-${item}`} aria-hidden="true"><Skeleton w="62%" h={17} /><Skeleton w="45%" /><Skeleton w="52%" h={24} /></div>)}<p className="column-note" role="status">Loading {BOARD_BATCH} more…</p></>}{!loading[column] && total > 0 && rows.length >= total && <p className="column-note">All {total.toLocaleString()} shown</p>}{!total && !(over === column && dragging) && <p className="column-empty">No leads here</p>}{over === column && dragging && <p className="drop-hint">{column === 'new' ? 'Drop to restart outreach from day zero' : `Move to ${statusMeta[column].label}`}</p>}</div>{total > 0 && <footer className="column-footer">Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</footer>}</article>; })}</section>}</>;
+    {board?.key === key && !columns ? <Panel><Empty title="Leads could not be loaded" body="Check the connection, then try again." /></Panel> : !columns ? <SkeletonBoard stage={stage} /> : !BOARD_STAGES.some((column) => columns[column].total) ? <Panel><Empty title="No matching leads" body="Try another owner, location, or search term." /></Panel> : <>{!stage && <div className="column-picker" role="group" aria-label="Board column">{BOARD_STAGES.map((column) => <button className={`${column} ${shown === column ? 'selected' : ''}`} type="button" aria-pressed={shown === column} key={column} onClick={() => setPicked(column)}><StatusGlyph stage={column} size="compact" /><span>{statusMeta[column].label}</span><small>{columns[column].total.toLocaleString()}</small></button>)}</div>}<section className="pipeline paged">{BOARD_STAGES.map((column) => { const { rows, total } = columns[column]; return <article className={`pipeline-column ${column} ${over === column ? 'drop-target' : ''} ${total ? '' : 'is-empty'} ${shown === column ? 'is-picked' : ''}`} key={column} onDragOver={(event) => { if (!dragging) return; event.preventDefault(); setOver(column); }} onDragLeave={() => setOver((current) => current === column ? null : current)} onDrop={(event) => { event.preventDefault(); void drop(column); }}><header><StatusGlyph stage={column} /><h2 title={statusMeta[column].label}>{statusMeta[column].label}</h2><small>{total.toLocaleString()}</small></header><div className="lead-stack" onScroll={(event) => { const node = event.currentTarget; if (shouldLoadMore(node.scrollTop, node.clientHeight, node.scrollHeight, rows.length, total)) void loadMore(column); }}>{rows.map((lead) => <LeadCard lead={lead} key={lead.id} onOpen={() => router.push(`/leads/${lead.id}`)} dragging={dragging === lead.id} onDragStart={() => setDragging(lead.id)} onDragEnd={() => { setDragging(null); setOver(null); }} />)}{loading[column] && <>{[0, 1].map((item) => <div className="lead-card skeleton-card" key={`more-${item}`} aria-hidden="true"><Skeleton w="62%" h={17} /><Skeleton w="45%" /><Skeleton w="52%" h={24} /></div>)}<p className="column-note" role="status">Loading {BOARD_BATCH} more…</p></>}{!loading[column] && total > 0 && rows.length >= total && <p className="column-note">All {total.toLocaleString()} shown</p>}{!total && !(over === column && dragging) && <p className="column-empty">No leads here</p>}{over === column && dragging && <p className="drop-hint">{column === 'new' ? 'Drop to restart outreach from day zero' : `Move to ${statusMeta[column].label}`}</p>}</div>{total > 0 && <footer className="column-footer">Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</footer>}</article>; })}</section></>}</>;
 }
 
 function ReviewPage({ snapshot, action, onResolved, loading, role }: { snapshot: Snapshot; action: DashboardAction; onResolved: (id: string, choice: ReviewChoice) => void; loading: boolean; role: StaffUser['role'] }) {

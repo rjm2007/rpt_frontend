@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist } from 'next/font/google';
 import './globals.css';
 
@@ -11,6 +11,13 @@ export const metadata: Metadata = {
   title: 'Outreach Operations CRM',
   description:
     'Secure lead outreach and scheduling operations for healthcare teams.',
+};
+
+// cover: the page runs edge to edge on a notched phone; globals.css pads with env(safe-area-inset-*).
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({

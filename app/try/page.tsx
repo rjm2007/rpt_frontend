@@ -13,6 +13,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   themeColor: '#ffffff',
+  // The form pads only the home bar (try.module.css), so it keeps the default safe area.
+  viewportFit: 'auto',
 };
 
 export default function TryPage() {

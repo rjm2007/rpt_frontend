@@ -35,5 +35,10 @@ conversations/calls, cadence, appointments, activity) · `/appointments` · `/re
 - Booked is final (owner, 2026-10-26): Booked cards never start a board move (`canMoveOnBoard` in `display.ts`, tooltip
   `BOOKED_LOCKED_HINT`; columns accept only a board drag); they can still be dragged to the Outreach Assistant dock; the backend refuses the move too (409), and `clientErrorMessage` shows that detail as is.
   The only way out is the visit cancelled in Stride (the lead comes back for review).
+- Phone layout (under 768px, 2026-11-10): one `@media (max-width: 767px)` block at the end of `globals.css`. The rail is
+  replaced by a top-bar menu button (`topbar-menu-button`) and a drawer (focus trapped, closes on Escape and page change,
+  `inert` while closed); the board shows one column at a time from `.column-picker` (drag-and-drop stays, there is no
+  "move to" action yet); dialogs are bottom sheets with a sticky footer; inputs 16px, tap targets 44px; safe-area insets
+  need `viewportFit: 'cover'` in `layout.tsx` (`/try` keeps `auto`). Desktop and tablet are unchanged.
 - Add new pages inside `DashboardShell`'s path routing, not as new Next.js route folders, unless they need
   server-side logic.

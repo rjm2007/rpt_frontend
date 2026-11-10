@@ -1449,3 +1449,90 @@ td.nowrap { white-space: nowrap; }
 .modal .review-card .review-reason, .confirm-dialog .review-dialog-body > p { color: var(--ink-2); }
 .modal .review-card .review-note { color: var(--ink-2); }
 .modal .review-card-head h3 { color: var(--ink); }
+
+/* Phone (under 768px, 2026-11-10): no rail. The menu button sits in the top bar and the nav slides in
+   as a drawer; one column per layout with a 16px gutter plus the notch / home-bar safe areas; 44px tap
+   targets; 16px inputs so iPhone does not zoom; the board shows one column at a time; dialogs are
+   bottom sheets. Desktop and tablet (768px and up) are unchanged. */
+.topbar-menu-button, .column-picker { display: none; }
+@media (max-width: 767px) {
+  .app-shell, .app-shell.is-collapsed { --rail: 0px; display: block; background: var(--surface); }
+  .workspace { grid-column: auto; }
+  .sidebar, .is-collapsed .sidebar, .app-shell.mobile-menu-open .sidebar { width: min(300px, calc(100vw - 56px)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .sidebar { transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s linear .2s; }
+  .app-shell.mobile-menu-open .sidebar { transform: none; visibility: visible; transition: transform .2s ease; }
+  .sidebar .menu-button { width: 44px; height: 44px; }
+  .sidebar nav a { height: 52px; }
+  .sidebar nav b { width: 34px; height: 34px; }
+
+  .topbar { height: auto; min-height: 0; flex-wrap: nowrap; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); }
+  .topbar-menu-button { position: relative; width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-sm); }
+  .topbar-menu-button .nav-count { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 10.5px; box-shadow: 0 0 0 2px var(--paper); }
+  .product-name, .connection { display: none; }
+  .top-actions { width: auto; flex: 1 1 auto; min-width: 0; justify-content: flex-end; gap: 8px; }
+  .top-actions .location-control { flex: 1 1 auto; width: auto; max-width: 220px; min-width: 0; padding-inline: 0; }
+  .avatar { width: 44px; height: 44px; flex: 0 0 auto; }
+  .account-menu > div { width: min(260px, calc(100vw - 32px)); }
+
+  .content { min-height: 0; padding: 20px calc(16px + env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+  .page-heading { display: block; }
+  .page-tools { width: 100%; display: grid; grid-template-columns: minmax(0,1fr); margin-top: 16px; justify-content: stretch; }
+  .page-tools > * { width: 100%; min-width: 0; }
+  .page-tools .search-field { grid-column: auto; }
+
+  /* Inputs at 16px: below that iPhone zooms the page when a field gets focus. !important because
+     page and module rules (13-15px) are more specific. */
+  input, textarea, select { font-size: 16px !important; }
+  .search-field input, .activity-search input, .top-actions input { align-self: stretch; height: auto; }
+  /* 44px tap targets. Page rules set 28-40px on these, so the selectors repeat their context. */
+  .primary, .secondary, .danger-button, .icon-button, .content .icon-button, .select-menu-trigger, .segmented a, .segmented button, .account-menu > div > button, .select-menu-options button, .content .secondary, .content .primary, .modal .secondary, .modal .primary, .permanent-delete,
+  .calendar-mode button, .schedule-view-switch button, .schedule-toolbar .schedule-view-switch button, .schedule-toolbar .schedule-tools .schedule-filters-button, .schedule-date-nav .secondary, .assistant-prompts button { min-height: 44px; }
+  .calendar-icon-button, .schedule-date-nav .calendar-icon-button, .assistant-send, .assistant-logo { width: 44px; height: 44px; }
+  .assistant-head-actions button { height: 44px; min-width: 44px; }
+  .close-button { width: 44px; height: 44px; flex: 0 0 auto; }
+  .login-card input { min-height: 44px; }
+  .breadcrumbs a, .text-action { min-height: 44px; display: inline-flex; align-items: center; }
+  .activity-card summary { min-height: 44px; display: flex; align-items: center; }
+  /* Tables keep their width and scroll inside .table-scroll: a name broke after every letter. */
+  .table-scroll .row-name { overflow-wrap: normal; min-width: 8em; }
+  .breadcrumbs a { min-width: 44px; }
+  .run-step .text-action { min-height: 44px; }
+  .plan-step-detail .enabled-check, .cadence-status-toggle, .filter-panel label { min-height: 44px; }
+  .assistant-history-item > button:last-child { width: 44px; height: 44px; }
+  /* The switch keeps its look; an invisible frame makes the tap area 48x44. */
+  .toggle-row button { position: relative; }
+  .toggle-row button::after { content: ''; position: absolute; inset: -9px 0; }
+
+  .toast { left: calc(16px + env(safe-area-inset-left)); right: calc(16px + env(safe-area-inset-right)); bottom: calc(84px + env(safe-area-inset-bottom)); max-width: none; }
+  .assistant-fab { right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .assistant-pop { left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); bottom: calc(84px + env(safe-area-inset-bottom)); width: auto; height: min(600px, calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+
+  /* Board: one column at a time, picked from a sideways-scrolling row that keeps every count. */
+  .column-picker { display: flex; gap: 8px; overflow-x: auto; margin: 0 calc(-16px - env(safe-area-inset-right)) 12px calc(-16px - env(safe-area-inset-left)); padding: 2px calc(16px + env(safe-area-inset-right)) 4px calc(16px + env(safe-area-inset-left)); scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-inline: calc(16px + env(safe-area-inset-left)) calc(16px + env(safe-area-inset-right)); }
+  .column-picker::-webkit-scrollbar { display: none; }
+  .column-picker button { flex: 0 0 auto; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink-2); font-size: 14px; font-weight: 600; white-space: nowrap; scroll-snap-align: start; }
+  .column-picker button.selected { border-color: var(--status); background: color-mix(in srgb, var(--wash), var(--paper) 30%); color: var(--ink); box-shadow: inset 0 0 0 1px var(--status); }
+  .column-picker small { min-width: 24px; height: 22px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; }
+  .pipeline { grid-template-columns: minmax(0,1fr); }
+  .pipeline .pipeline-column:not(.is-picked) { display: none; }
+  .pipeline-column { min-height: 0; }
+  .pipeline.paged .pipeline-column { height: 72svh; min-height: 360px; max-height: none; }
+  .lead-card { min-height: 0; }
+
+  /* Lead workspace: tabs scroll sideways on one row; long words wrap instead of widening the page. */
+  .record-actions { flex: 1 1 100%; margin-left: 0; display: grid; grid-template-columns: minmax(0,1fr) auto; width: 100%; overflow: visible; }
+  .record-actions .primary { grid-column: 1 / -1; }
+  .record-tabs { gap: 22px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin-inline: calc(-16px - env(safe-area-inset-left)) calc(-16px - env(safe-area-inset-right)); padding-inline: calc(16px + env(safe-area-inset-left)) calc(16px + env(safe-area-inset-right)); -webkit-mask-image: none; mask-image: none; scroll-padding-inline: calc(16px + env(safe-area-inset-left)) calc(16px + env(safe-area-inset-right)); }
+  .record-tabs::-webkit-scrollbar { display: none; }
+  .record-tabs a { flex: 0 0 auto; min-height: 44px; display: inline-flex; align-items: flex-end; white-space: nowrap; }
+  .conversation-tabs { display: flex; width: 100%; }
+  .conversation-tabs a { flex: 1 1 0; min-width: 0; min-height: 44px; padding-inline: 10px; }
+  .lead-identity, .lead-identity h1, .breadcrumbs strong, .transcript p, .activity-list, .activity-card, .panel p, .detail-list dd { overflow-wrap: anywhere; }
+
+  /* Dialogs become bottom sheets with the buttons in a sticky bar at the bottom, in thumb reach. */
+  .modal, .modal.stride-dialog, .modal.template-dialog { width: 100%; max-width: 100%; margin: auto 0 0; max-height: calc(100svh - 16px - env(safe-area-inset-top)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; }
+  .modal > header { padding: 18px calc(18px + env(safe-area-inset-right)) 14px calc(18px + env(safe-area-inset-left)); }
+  .modal form, .review-dialog-body, .stride-dialog-body { padding: 18px calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left)); }
+  .modal footer { position: sticky; bottom: 0; z-index: 2; margin: 18px -18px calc(-18px - env(safe-area-inset-bottom)); padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); flex-wrap: wrap; }
+  .modal footer > button, .modal footer > a { flex: 1 1 0; min-width: 120px; min-height: 44px; }
+}

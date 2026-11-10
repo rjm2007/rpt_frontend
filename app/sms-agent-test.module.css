@@ -142,3 +142,9 @@
   .setup :global(.form-grid) { grid-template-columns: minmax(0, 1fr); }
   .bubble { max-width: 86%; }
 }
+/* Phone: 44px tap targets (globals.css sets inputs to 16px). */
+@media (max-width: 767px) {
+  .back, .actions summary { min-height: 44px; }
+  .actions summary { display: flex; align-items: center; padding: 0; }
+  .listHead :global(.primary), .headTools :global(.secondary) { min-height: 44px; }
+}

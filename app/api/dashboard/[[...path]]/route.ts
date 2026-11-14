@@ -6,7 +6,7 @@ const ALLOWED_METHODS = new Set(['GET', 'POST', 'PATCH', 'PUT', 'DELETE']);
 // Every backend route the browser may reach, listed explicitly. A path missing
 // from here is rejected with "dashboard path not allowed", so this must be
 // updated whenever a new dashboard endpoint is added.
-const ALLOWED_PATH = /^(snapshot|lead-list|lead-board|stride-patients\/\d+|blocked-numbers(?:\/unblock)?|keap-sync|appointment-calendar|appointment-slots|appointment-approvals|appointments|leads(?:\/[0-9a-f-]+(?:\/(?:cadence|contact-rules|stage|sms|outreach-events\/\d+))?)?|review\/[0-9a-f-]+(?:\/resolve)?|cadence-versions(?:\/\d+(?:\/(?:activate|name|permanent))?)?|cadence-steps\/\d+|message-templates(?:\/\d+)?|assistant(?:\/stream)?|sms-agent-test\/(?:reply|options))$/i;
+const ALLOWED_PATH = /^(snapshot|lead-list|lead-board|stride-patients\/\d+|blocked-numbers(?:\/unblock)?|keap-sync|appointment-calendar|appointment-slots|appointment-approvals|appointments|leads(?:\/[0-9a-f-]+(?:\/(?:cadence|contact-rules|stage|sms|outreach-events\/\d+))?)?|review\/[0-9a-f-]+(?:\/resolve)?|cadence-versions(?:\/\d+(?:\/(?:activate|name|permanent))?)?|cadence-steps\/\d+|message-templates(?:\/\d+)?|assistant(?:\/stream)?|sms-agent-test\/(?:reply|options|live\/leads(?:\/[0-9a-f-]+\/(?:texts|chat))?))$/i;
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   if (!ALLOWED_METHODS.has(request.method)) {
@@ -39,9 +39,12 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path?: s
   if (/^(lead-list|lead-board|stride-patients\/\d+)$/.test(relativePath) && request.method !== 'GET') {
     return NextResponse.json({ detail: 'method not allowed' }, { status: 405 });
   }
-  // SMS agent test chat: a sandbox that writes nothing; options is read-only, reply is POST only.
+  // SMS agent test chat: the sandbox writes nothing; options is read-only, reply is POST only.
   if ((/^sms-agent-test\/options$/i.test(relativePath) && request.method !== 'GET')
-      || (/^sms-agent-test\/reply$/i.test(relativePath) && request.method !== 'POST')) {
+      || (/^sms-agent-test\/reply$/i.test(relativePath) && request.method !== 'POST')
+      // Live test lead: the lead list and its chat are read-only; a typed text is POST only.
+      || (/^sms-agent-test\/live\/leads(?:\/[0-9a-f-]+\/chat)?$/i.test(relativePath) && request.method !== 'GET')
+      || (/^sms-agent-test\/live\/leads\/[0-9a-f-]+\/texts$/i.test(relativePath) && request.method !== 'POST')) {
     return NextResponse.json({ detail: 'method not allowed' }, { status: 405 });
   }
   if (relativePath === 'keap-sync' && request.method !== 'GET') {

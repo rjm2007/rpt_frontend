@@ -5,6 +5,9 @@ import {
   defaultTitle, errorDetail, latestBirthday, MAX_CHATS, newChat, normalizeClock, parseOptions, parseReply, parseStoredChats,
   renameChat, replyErrorMessage, replyRequestFor, requestSetup, resetChat, sameSenderAsPrevious, serializeChats,
   setupProblems, setupSummary, showTimeAbove, STORAGE_KEY, visitLabel, type Chat, type Setup,
+  bubbleKind, LIVE_LEADS_URL, liveChatUrl, liveDraftProblem, liveErrorMessage, liveJoined, liveLeadLabel, liveLeadRef,
+  liveTextsUrl, liveTimeAbove, liveTranscript, mergeLiveMessages, parseLiveChat, parseLiveLeads, prunePending, sentMessageId, stepLabel,
+  stepSkipped, stepStatusLabel, type LiveMessage, type PendingText,
 } from './sms-agent-test-data.ts';
 
 const OPTIONS = parseOptions({
@@ -346,4 +349,154 @@ test('stored chats from before the new fields open with auto review and no visit
 test('latest birthday is one year before today (Feb 29 falls back to Feb 28)', () => {
   assert.equal(latestBirthday(new Date(2026, 10, 3)), '2025-11-03');
   assert.equal(latestBirthday(new Date(2028, 1, 29)), '2027-02-28');
+});
+
+// --- live test lead ------------------------------------------------------------------------------
+
+const LEAD_ID = '8a1f0c2e-1111-4222-8333-444455556666';
+const LIVE_LEAD = { id: LEAD_ID, name: 'Test Person', phone_last4: '1234' };
+
+function liveSetup(): Setup {
+  return { ...defaultSetup(OPTIONS), who: 'live', live_lead: { ...LIVE_LEAD } };
+}
+
+function message(id: number, patch: Partial<LiveMessage> = {}): LiveMessage {
+  return { id, direction: 'inbound', sender: 'patient', body: `text ${id}`, at: '2026-11-14T18:00:00Z', from_dashboard: true, ...patch };
+}
+
+test('live URLs go through the dashboard proxy and encode the lead id', () => {
+  assert.equal(LIVE_LEADS_URL, '/api/dashboard/sms-agent-test/live/leads');
+  assert.equal(liveChatUrl(LEAD_ID), `/api/dashboard/sms-agent-test/live/leads/${LEAD_ID}/chat`);
+  assert.equal(liveTextsUrl(LEAD_ID), `/api/dashboard/sms-agent-test/live/leads/${LEAD_ID}/texts`);
+  assert.equal(liveTextsUrl('a/b'), '/api/dashboard/sms-agent-test/live/leads/a%2Fb/texts');
+});
+
+test('live leads parse defensively and label name, last 4, status and cadence', () => {
+  const leads = parseLiveLeads({ leads: [
+    { id: LEAD_ID, name: 'Test Person', phone_last4: '1234', status: 'in_cadence', status_label: 'In cadence', cadence_state: 'paused', needs_review: true, created_at: '2026-11-14T10:00:00Z' },
+    { name: 'no id' }, null, 'junk',
+  ] });
+  assert.equal(leads.length, 1);
+  assert.equal(liveLeadLabel(leads[0]), 'Test Person ••1234 · In cadence · cadence paused (needs review)');
+  assert.deepEqual(liveLeadRef(leads[0]), LIVE_LEAD);
+  assert.equal(liveLeadLabel({ ...leads[0], name: '', phone_last4: '', status_label: '', status: 'booked', cadence_state: '', needs_review: false }), 'Unnamed lead · Booked');
+  assert.deepEqual(parseLiveLeads(null), []);
+  assert.deepEqual(parseLiveLeads({ leads: 'x' }), []);
+});
+
+test('a live setup needs only a lead, sends nothing to the sandbox and keeps its lead in storage', () => {
+  assert.deepEqual(setupProblems({ ...liveSetup(), live_lead: null }), ['Pick a test lead.']);
+  assert.deepEqual(setupProblems(liveSetup()), []);
+  assert.equal(defaultTitle(liveSetup()), 'Test Person');
+  assert.match(setupSummary(liveSetup()), /^Live test lead ••1234/);
+  assert.equal('live_lead' in requestSetup(existing()), false);
+  const chat = newChat(liveSetup(), 'live1', 1000);
+  assert.equal(chatPreview(chat), 'Live test lead ••1234');
+  const [reloaded] = parseStoredChats(serializeChats([chat]));
+  assert.deepEqual(reloaded.setup.live_lead, LIVE_LEAD);
+  assert.equal(reloaded.setup.who, 'live');
+  // A live chat whose lead was lost is dropped; other chats never carry a lead.
+  const broken = { ...chat, id: 'live2', setup: { ...chat.setup, live_lead: null } };
+  assert.deepEqual(parseStoredChats(serializeChats([broken])), []);
+  const sandbox = parseStoredChats(serializeChats([newChat({ ...existing(), live_lead: { ...LIVE_LEAD } }, 's1', 1)]))[0];
+  assert.equal(sandbox.setup.live_lead, null);
+});
+
+test('bubble kind comes from direction and sender', () => {
+  assert.equal(bubbleKind({ direction: 'inbound', sender: 'patient' }), 'patient');
+  assert.equal(bubbleKind({ direction: 'inbound', sender: null }), 'patient');
+  assert.equal(bubbleKind({ direction: 'outbound', sender: 'ai' }), 'elliot');
+  assert.equal(bubbleKind({ direction: 'outbound', sender: 'cadence' }), 'schedule');
+  assert.equal(bubbleKind({ direction: 'outbound', sender: 'staff' }), 'staff');
+  assert.equal(bubbleKind({ direction: 'outbound', sender: 'system' }), 'system');
+  assert.equal(bubbleKind({ direction: 'outbound', sender: null }), 'system');
+});
+
+test('the live chat parses the contract and drops what it cannot read', () => {
+  const chat = parseLiveChat({
+    lead: { id: LEAD_ID, name: 'Test Person', status: 'in_cadence', status_label: 'In cadence', cadence_state: 'active', needs_review: true, review_reason: 'Case change' },
+    messages: [message(1), { id: 'x', direction: 'inbound' }, message(2, { direction: 'outbound', sender: 'ai' }), { id: 3, direction: 'sideways' }, { ...message(4), sender: 'robot' }],
+    steps: [{ id: 's1', channel: 'call', day_offset: 2, status: 'skipped', scheduled_for: '2026-11-16T17:00:00Z', note: 'patient was texting with Elliot' }, { channel: 'sms' }, { id: 's3', channel: 'fax', day_offset: 4, status: 'pending', scheduled_for: null, note: null }],
+    actions: [{ tool: 'find_times', result_code: 'ok', at: '2026-11-14T18:01:00Z' }, { result_code: null }],
+    elliot_typing: true,
+    hold_until: '2026-11-15T18:00:00Z',
+  });
+  assert.ok(chat);
+  assert.equal(chat.lead.review_reason, 'Case change');
+  assert.deepEqual(chat.messages.map((item) => item.id), [1, 2, 4]);
+  assert.equal(chat.messages[2].sender, null);
+  assert.deepEqual(chat.steps.map((step) => `${step.id}:${step.channel}`), ['s1:call', 's3:sms']);
+  assert.deepEqual(chat.actions, [{ tool: 'find_times', result_code: 'ok', at: '2026-11-14T18:01:00Z' }, { tool: 'action', result_code: null, at: '' }]);
+  assert.equal(chat.elliot_typing, true);
+  assert.equal(chat.hold_until, '2026-11-15T18:00:00Z');
+  assert.equal(parseLiveChat({ messages: [] }), null);
+  assert.equal(parseLiveChat({ lead: { id: LEAD_ID }, hold_until: 'not a date' })?.hold_until, null);
+});
+
+test('step labels show day and channel; skipped steps are flagged', () => {
+  assert.equal(stepLabel({ channel: 'call', day_offset: 0 }), 'Day 0 · Call');
+  assert.equal(stepLabel({ channel: 'sms', day_offset: 3 }), 'Day 3 · Text');
+  assert.equal(stepStatusLabel('skipped'), 'Skipped');
+  assert.equal(stepStatusLabel(''), 'Unknown');
+  assert.equal(stepSkipped({ status: 'Skipped' }), true);
+  assert.equal(stepSkipped({ status: 'sent' }), false);
+});
+
+test('typed texts show after the polled ones until a poll brings their message id', () => {
+  const pending: PendingText[] = [
+    { localId: 'a', leadId: LEAD_ID, text: 'first', at: 5, state: 'sent', messageId: 2 },
+    { localId: 'b', leadId: LEAD_ID, text: 'second', at: 6, state: 'sending' },
+    { localId: 'c', leadId: 'other-lead', text: 'elsewhere', at: 7, state: 'sending' },
+    { localId: 'd', leadId: LEAD_ID, text: 'refused', at: 8, state: 'failed', error: 'nope' },
+  ];
+  const before = mergeLiveMessages([message(1)], pending, LEAD_ID);
+  assert.deepEqual(before.map((bubble) => bubble.key), ['m1', 'pa', 'pb', 'pd']);
+  assert.equal(before[1].kind, 'patient');
+  assert.equal(before[1].pending?.state, 'sent');
+  const polled = [message(1), message(2, { body: 'first' })];
+  const after = mergeLiveMessages(polled, pending, LEAD_ID);
+  assert.deepEqual(after.map((bubble) => bubble.key), ['m1', 'm2', 'pb', 'pd']);
+  const pruned = prunePending(pending, LEAD_ID, polled);
+  assert.deepEqual(pruned.map((item) => item.localId), ['b', 'c', 'd']);
+  // Nothing to drop: the same array comes back (no needless re-render).
+  assert.equal(prunePending(pruned, LEAD_ID, polled), pruned);
+});
+
+test('live bubbles join by kind and get a time line after a quiet gap', () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 10, 14, 18, minutes)).toISOString();
+  const bubbles = mergeLiveMessages([
+    message(1, { at: at(0) }), message(2, { at: at(1) }),
+    message(3, { direction: 'outbound', sender: 'ai', at: at(2) }),
+    message(4, { direction: 'outbound', sender: 'cadence', at: at(40) }),
+  ], [], LEAD_ID);
+  assert.deepEqual(bubbles.map((_, index) => liveTimeAbove(bubbles, index)), [true, false, false, true]);
+  assert.deepEqual(bubbles.map((_, index) => liveJoined(bubbles, index)), [false, true, false, false]);
+});
+
+test('live send checks, message id and errors show the backend detail first', () => {
+  assert.equal(liveDraftProblem('hi'), '');
+  assert.match(liveDraftProblem('x'.repeat(1601)), /1601 characters/);
+  assert.equal(sentMessageId({ ok: true, message_id: 42 }), 42);
+  assert.equal(sentMessageId({ ok: true }), null);
+  assert.equal(sentMessageId(null), null);
+  assert.equal(liveErrorMessage(409, 'Another lead is active on this phone.'), 'Another lead is active on this phone.');
+  assert.match(liveErrorMessage(409), /not the active lead/);
+  assert.match(liveErrorMessage(404), /Not a test lead/);
+  assert.match(liveErrorMessage(429), /Too many/);
+  assert.match(liveErrorMessage(null), /No answer/);
+});
+
+test('live transcript lists the texts with who sent them and Elliot actions', () => {
+  const chat = parseLiveChat({
+    lead: { id: LEAD_ID, status: 'booked', status_label: 'Booked', needs_review: false },
+    messages: [message(1, { body: 'hi' }), message(2, { direction: 'outbound', sender: 'ai', body: 'Hello!' }), message(3, { direction: 'outbound', sender: 'cadence', body: 'Reminder' })],
+    actions: [{ tool: 'book', result_code: 'booked', at: '2026-11-14T18:02:00Z' }],
+  });
+  assert.ok(chat);
+  const text = liveTranscript('Test Person', chat, () => '10:00 AM');
+  assert.equal(text, [
+    'SMS agent test (live test lead): Test Person', 'Status: Booked', '',
+    '[10:00 AM] Patient: hi', '[10:00 AM] Elliot: Hello!', '[10:00 AM] Schedule text: Reminder',
+    '', 'What Elliot did:', '- Booking (booked)',
+  ].join('\n'));
 });

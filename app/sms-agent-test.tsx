@@ -1,18 +1,23 @@
 'use client';
 
 // Administration -> SMS agent test (/administration/sms-agent-test): chat with Elliot by text as a
-// made-up patient. Sandbox only: the backend runs the same agent but sends nothing and saves nothing.
-// Chats stay in this browser (localStorage); logic lives in sms-agent-test-data.ts (unit tested).
+// made-up patient. Sandbox: the backend runs the same agent but sends nothing and saves nothing.
+// Live test lead: text as a real is_test lead through the real system (replies saved, not texted); the
+// page polls the lead's real chat. Chats stay in this browser (localStorage; a live chat keeps only its
+// lead); logic lives in sms-agent-test-data.ts (unit tested).
 
 import { FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardFetch } from './dashboard-client';
+import { visitWhen } from './display';
 import styles from './sms-agent-test.module.css';
 import {
   actionLabel, addPatientMessage, applyReply, awaitingReply, chatPreview, chatRoom, chatTranscript, continueChat, defaultSetup,
   draftProblem, EMPTY_OPTIONS, errorDetail, FRONT_DESK_LABELS, latestBirthday, newChat, OPEN_REVIEW_LABELS, visitApplies, normalizeClock, OPTIONS_URL, parseOptions, parseReply,
   parseStoredChats, renameChat, REPLY_URL, replyErrorMessage, replyRequestFor, resetChat, sameSenderAsPrevious,
   serializeChats, setupProblems, setupSummary, showTimeAbove, sortChats, STORAGE_KEY,
-  type BookedVisit, type Chat, type Choice, type Options, type OpenReview, type Setup,
+  BUBBLE_LABELS, LIVE_LEADS_URL, LIVE_POLL_MS, liveChatUrl, liveDraftProblem, liveErrorMessage, liveLeadLabel, liveLeadRef,
+  liveJoined, liveTextsUrl, liveTimeAbove, liveTranscript, mergeLiveMessages, sentMessageId, parseLiveChat, parseLiveLeads, prunePending, stepLabel, stepSkipped, stepStatusLabel, statusLabel,
+  type BookedVisit, type Chat, type Choice, type LiveBubble, type LiveChat, type LiveLead, type Options, type OpenReview, type PendingText, type Setup, type Who,
 } from './sms-agent-test-data';
 
 // The model can take 10-30 s with tool rounds; past this the page stops waiting and offers Retry.
@@ -51,8 +56,9 @@ function Note({ children, tone = 'info', action }: { children: ReactNode; tone?:
   return <div className={`alert ${tone}`} role={tone === 'danger' ? 'alert' : undefined}><b aria-hidden="true">{tone === 'info' ? 'i' : '!'}</b><div className={styles.noteBody}><span>{children}</span>{action}</div></div>;
 }
 
-function Icon({ name }: { name: 'plus' | 'send' | 'back' | 'trash' | 'edit' }) {
+function Icon({ name }: { name: 'plus' | 'send' | 'back' | 'trash' | 'edit' | 'refresh' }) {
   const path = name === 'plus' ? <path d="M12 5v14M5 12h14" />
+    : name === 'refresh' ? <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>
     : name === 'send' ? <path d="M12 19V5M5 12l7-7 7 7" />
     : name === 'back' ? <path d="m15 5-7 7 7 7" />
     : name === 'trash' ? <><path d="M4 7h16M10 11v6M14 11v6" /><path d="M6 7l1 13h10l1-13M9 7V4h6v3" /></>
@@ -68,13 +74,60 @@ function ChoiceField({ label, value, choices, onChange, allowBlank = false }: { 
     : <input value={value} onChange={(event) => onChange(event.target.value)} />}</label>;
 }
 
+const LIVE_NOTE = 'Real test lead: your texts go through the real system (24-hour hold, booking on the demo calendar, daily limits). Elliot’s replies show here only; they are not texted. Calls and schedule texts still go to the lead’s phone.';
+const WHO_LABELS: Record<Who, string> = { existing: 'Existing lead', new: 'New person', live: 'Live test lead' };
+
+// The real is_test leads (GET live/leads); the choice is kept as {id, name, last 4} only.
+function LiveLeadPicker({ value, onChange }: { value: Setup['live_lead']; onChange: (lead: LiveLead | null) => void }) {
+  const [leads, setLeads] = useState<LiveLead[] | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [key, setKey] = useState(0);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const response = await dashboardFetch(LIVE_LEADS_URL);
+        const body: unknown = await response.json().catch(() => null);
+        if (!live) return;
+        if (!response.ok) { setError(liveErrorMessage(response.status, errorDetail(body))); return; }
+        setLeads(parseLiveLeads(body));
+        setError('');
+      } catch {
+        if (live) setError(liveErrorMessage(null));
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [key]);
+  function refresh() { setLoading(true); setKey((current) => current + 1); }
+  const list = leads ?? [];
+  // A lead picked earlier but no longer listed stays choosable (it may be past the newest 50).
+  const missing = value && !list.some((lead) => lead.id === value.id);
+  return <div className={styles.livePick}>
+    <div className={styles.pickRow}>
+      <label>Test lead<select value={value?.id ?? ''} disabled={loading && !leads} onChange={(event) => onChange(list.find((lead) => lead.id === event.target.value) ?? null)}>
+        <option value="">{loading && !leads ? 'Loading test leads…' : 'Pick a test lead'}</option>
+        {missing && <option value={value.id}>{`${value.name || 'Chosen lead'}${value.phone_last4 ? ` ••${value.phone_last4}` : ''}`}</option>}
+        {list.map((lead) => <option key={lead.id} value={lead.id}>{liveLeadLabel(lead)}</option>)}
+      </select></label>
+      <button type="button" className="secondary" onClick={refresh} disabled={loading} aria-label="Refresh test leads"><Icon name="refresh" />{loading ? 'Loading…' : 'Refresh'}</button>
+    </div>
+    {error && <p className={styles.problems} role="alert">Test leads could not be loaded: {error}</p>}
+    {!error && leads && !leads.length && <p className={styles.muted} role="status">No test leads yet. Add a test lead first (Google Sheet or the /try form), then Refresh.</p>}
+    <Note tone="warning">{LIVE_NOTE}</Note>
+  </div>;
+}
+
 function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; options: Options; onStart: (setup: Setup) => void; onCancel?: () => void }) {
   const [setup, setSetup] = useState<Setup>(initial);
   const [clockMode, setClockMode] = useState<'now' | 'chosen'>(initial.clock ? 'chosen' : 'now');
   const [tried, setTried] = useState(false);
   const patch = (next: Partial<Setup>) => setSetup((current) => ({ ...current, ...next }));
   const patchVisit = (next: Partial<BookedVisit>) => setSetup((current) => ({ ...current, booked_visit: { ...current.booked_visit, ...next } }));
-  const problems = setupProblems(setup, clockMode);
+  const live = setup.who === 'live';
+  const problems = setupProblems(setup, live ? 'now' : clockMode);
   // The choices may arrive after the form opened: fill only what is still blank, keep what was typed.
   useEffect(() => {
     setSetup((current) => ({ // eslint-disable-line react-hooks/set-state-in-effect
@@ -89,16 +142,18 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
     event.preventDefault();
     setTried(true);
     if (problems.length) return;
-    onStart({ ...setup, clock: clockMode === 'now' ? null : normalizeClock(setup.clock) });
+    onStart({ ...setup, clock: live || clockMode === 'now' ? null : normalizeClock(setup.clock) });
   }
   return <form className={styles.setup} onSubmit={submit} noValidate>
     <h2>New test chat</h2>
-    <p className={styles.muted}>Made-up details only. Nothing is texted, booked or saved; chats stay in this browser.</p>
+    <p className={styles.muted}>{live ? 'Text as a real test lead. The server keeps the conversation; this browser keeps only which lead.' : 'Made-up details only. Nothing is texted, booked or saved; chats stay in this browser.'}</p>
     <fieldset className={styles.segment}>
       <legend>Who is texting</legend>
-      {(['existing', 'new'] as const).map((who) => <label key={who} className={setup.who === who ? styles.segmentOn : ''}><input type="radio" name="who" checked={setup.who === who} onChange={() => patch({ who })} />{who === 'existing' ? 'Existing lead' : 'New person'}</label>)}
+      {(['existing', 'new', 'live'] as const).map((who) => <label key={who} className={setup.who === who ? styles.segmentOn : ''}><input type="radio" name="who" checked={setup.who === who} onChange={() => patch({ who })} />{WHO_LABELS[who]}</label>)}
     </fieldset>
-    {setup.who === 'new'
+    {live
+      ? <LiveLeadPicker value={setup.live_lead} onChange={(lead) => patch({ live_lead: lead ? liveLeadRef(lead) : null })} />
+      : setup.who === 'new'
       ? <p className={styles.muted}>Someone not in our system (phase 2): Elliot has to ask for their name, birthday, clinic and service.</p>
       : <div className="form-grid">
         <ChoiceField label="Status" value={setup.status} choices={options.statuses} onChange={(status) => patch({ status })} />
@@ -115,12 +170,12 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
           <ChoiceField label="Booked visit clinic" value={setup.booked_visit.clinic} choices={options.clinics} allowBlank onChange={(clinic) => patchVisit({ clinic })} />
         </>}
       </div>}
-    <div className="form-grid">
+    {!live && <div className="form-grid">
       <label>Front desk<select value={setup.front_desk} onChange={(event) => patch({ front_desk: event.target.value as Setup['front_desk'] })}>{(['auto', 'open', 'closed'] as const).map((value) => <option key={value} value={value}>{FRONT_DESK_LABELS[value]}</option>)}</select></label>
       <ChoiceField label="Model" value={setup.model} choices={options.models} onChange={(model) => patch({ model })} />
       <label>Clock<select value={clockMode} onChange={(event) => setClockMode(event.target.value as 'now' | 'chosen')}><option value="now">Now</option><option value="chosen">A chosen day and time</option></select></label>
       {clockMode === 'chosen' && <label>Day and time (clinic, Pacific)<input type="datetime-local" value={setup.clock ?? ''} onChange={(event) => patch({ clock: event.target.value || null })} /></label>}
-    </div>
+    </div>}
     {tried && problems.length > 0 && <ul className={styles.problems} role="alert">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
     <div className={styles.setupButtons}>
       {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
@@ -130,6 +185,68 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
 }
 
 type Failure = { chatId: string; message: string };
+type LiveView = { leadId: string; chat: LiveChat | null; error: string };
+
+// A live chat's texts, from the server's copy plus the ones typed here that have not landed yet.
+function LiveThread({ bubbles, typing, error, loading, name, onRetry, onDiscard }: {
+  bubbles: LiveBubble[]; typing: boolean; error: string; loading: boolean; name: string;
+  onRetry: (item: PendingText) => void; onDiscard: (item: PendingText) => void;
+}) {
+  return <>
+    {!bubbles.length && <p className={styles.hint}>{loading ? 'Loading the lead’s texts…' : `Text Elliot as ${name || 'the test lead'}. Each text is saved as a real inbound text.`}</p>}
+    {bubbles.map((bubble, index) => {
+      const joined = liveJoined(bubbles, index);
+      const label = BUBBLE_LABELS[bubble.kind];
+      const other = bubble.kind !== 'patient' && bubble.kind !== 'elliot';
+      const pending = bubble.pending;
+      return <div key={bubble.key} className={styles.row}>
+        {liveTimeAbove(bubbles, index) && <p className={styles.stamp}>{dayTimeOf(bubble.at)}</p>}
+        {label && !joined && <p className={styles.bubbleLabel}>{label}</p>}
+        <div className={`${styles.bubble} ${bubble.kind === 'patient' ? styles.mine : styles.theirs} ${other ? styles.other : ''} ${joined ? styles.joined : ''} ${pending ? styles.pendingBubble : ''} ${pending?.state === 'failed' ? styles.failedBubble : ''}`} title={timeOf(bubble.at)}>
+          {label && <span className="sr-only">{label}: </span>}{bubble.text}
+        </div>
+        {pending && pending.state !== 'failed' && <p className={styles.sendState}>{pending.state === 'sending' ? 'Sending…' : 'Sent'}</p>}
+        {pending?.state === 'failed' && <div className={styles.failure} role="alert">
+          <span>Not sent: {pending.error}</span>
+          <button type="button" className="secondary" onClick={() => onRetry(pending)}>Send again</button>
+          <button type="button" className="secondary" onClick={() => onDiscard(pending)}>Remove</button>
+        </div>}
+      </div>;
+    })}
+    {typing && <div className={`${styles.bubble} ${styles.theirs} ${styles.typing}`} role="status" aria-label="Elliot is typing"><i /><i /><i /></div>}
+    {error && <div className={styles.failure} role="alert"><span>{error}</span></div>}
+  </>;
+}
+
+// "What Elliot did" for a live lead: the tools he used, the lead's status and its cadence schedule.
+function LivePanel({ chat }: { chat: LiveChat | null }) {
+  if (!chat) return <p className={styles.muted}>Loading…</p>;
+  const { lead } = chat;
+  return <>
+    <p className={styles.muted}>Real: what Elliot books or changes is saved on the demo system.</p>
+    <dl className={styles.leadFacts}>
+      <div><dt>Status</dt><dd>{lead.status_label || statusLabel(lead.status) || 'Unknown'}</dd></div>
+      {lead.cadence_state && <div><dt>Cadence</dt><dd>{statusLabel(lead.cadence_state)}</dd></div>}
+      <div><dt>Needs review</dt><dd>{lead.needs_review ? <>Yes{lead.review_reason && <span> · {lead.review_reason}</span>}</> : 'No'}</dd></div>
+    </dl>
+    {chat.hold_until && <p className={styles.hold}>Paused while texting until {visitWhen(chat.hold_until, true)}</p>}
+    <h3 className={styles.panelHead}>Actions{chat.actions.length ? ` (${chat.actions.length})` : ''}</h3>
+    {!chat.actions.length
+      ? <p className={styles.muted}>Nothing yet. Times Elliot looks up, bookings, hand-offs and statuses show here.</p>
+      : <ol>{chat.actions.map((action, index) => ({ action, index })).reverse().map(({ action, index }) => <li key={`${index}-${action.at}`}>
+        <strong>{actionLabel(action.tool)}{action.result_code && <code>{action.result_code}</code>}</strong>
+        {action.at && <small>{dayTimeOf(Date.parse(action.at))}</small>}
+      </li>)}</ol>}
+    <h3 className={styles.panelHead}>Schedule</h3>
+    {!chat.steps.length
+      ? <p className={styles.muted}>No cadence steps for this lead.</p>
+      : <ol className={styles.steps}>{chat.steps.map((step) => <li key={step.id} className={stepSkipped(step) ? styles.stepSkipped : ''}>
+        <strong>{stepLabel(step)}<span className={styles.stepStatus}>{stepStatusLabel(step.status)}</span></strong>
+        <small>{step.scheduled_for ? visitWhen(step.scheduled_for, true) : 'No time set'}</small>
+        {step.note && <span>{step.note}</span>}
+      </li>)}</ol>}
+  </>;
+}
 
 export function SmsAgentTestPage() {
   const [chats, setChats] = useState<Chat[]>([]);
@@ -146,6 +263,9 @@ export function SmsAgentTestPage() {
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('chat');
   const [copied, setCopied] = useState('');
   const [formKey, setFormKey] = useState(0);
+  const [liveView, setLiveView] = useState<LiveView | null>(null);
+  const [livePending, setLivePending] = useState<PendingText[]>([]);
+  const pollNow = useRef<() => void>(() => {});
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const mounted = useRef(true);
@@ -179,16 +299,77 @@ export function SmsAgentTestPage() {
   }, [optionsKey]);
 
   const active = chats.find((chat) => chat.id === activeId) ?? null;
+  const showSetup = creating !== null;
+  const liveLead = active?.setup.who === 'live' ? active.setup.live_lead : null;
+  const isLive = Boolean(liveLead);
+  // Poll only while a live chat is on screen (not behind the setup form).
+  const liveId = liveLead && !showSetup ? liveLead.id : '';
+  const live = liveView && liveView.leadId === liveId ? liveView : null;
+  const liveBubbles = liveId ? mergeLiveMessages(live?.chat?.messages ?? [], livePending, liveId) : [];
+  const liveTyping = Boolean(live?.chat?.elliot_typing);
   const busy = Boolean(active && pending.has(active.id));
   const activeFailure = active && failure?.chatId === active.id ? failure.message : '';
   // The backend's limits (/options): warn before them, and never send (or cut) what it would refuse.
-  const room = active ? chatRoom(active, options) : null;
-  const sendProblem = active && draft.trim() ? draftProblem(active, draft, options) : '';
+  // A live lead has no sandbox limits: only one text's length.
+  const room = active && !isLive ? chatRoom(active, options) : null;
+  const sendProblem = !active || !draft.trim() ? '' : isLive ? liveDraftProblem(draft) : draftProblem(active, draft, options);
 
   // A new chat with nothing stored yet opens the setup form straight away.
   useEffect(() => { if (loaded && !chats.length && !creating) setCreating(defaultSetup(options)); }, [loaded, chats.length, creating, options]); // eslint-disable-line react-hooks/set-state-in-effect
 
-  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [active?.messages.length, busy, activeFailure]);
+  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [active?.messages.length, busy, activeFailure, liveBubbles.length, liveTyping]);
+
+  // Live chat: read the lead's real conversation every 2 s while it is open and the tab is visible.
+  // Each read waits for the last one (no pile-up on a slow server); hiding the tab stops it.
+  useEffect(() => {
+    if (!liveId) return;
+    let stopped = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | null = null;
+    const visible = () => document.visibilityState === 'visible';
+    async function tick() {
+      clearTimeout(timer);
+      timer = undefined;
+      if (stopped || inFlight || !visible()) return;
+      inFlight = true;
+      controller = new AbortController();
+      const abort = setTimeout(() => controller?.abort(), 15_000);
+      try {
+        const response = await dashboardFetch(liveChatUrl(liveId), { signal: controller.signal });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        const chat = response.ok ? parseLiveChat(body) : null;
+        if (chat) {
+          setLiveView({ leadId: liveId, chat, error: '' });
+          setLivePending((current) => prunePending(current, liveId, chat.messages));
+        } else {
+          const error = response.ok ? 'The server sent a chat this page cannot read.' : liveErrorMessage(response.status, errorDetail(body));
+          setLiveView((current) => ({ leadId: liveId, chat: current?.leadId === liveId ? current.chat : null, error }));
+        }
+      } catch (error) {
+        if (!stopped && (error as Error).name !== 'AbortError') setLiveView((current) => ({ leadId: liveId, chat: current?.leadId === liveId ? current.chat : null, error: liveErrorMessage(null) }));
+      } finally {
+        clearTimeout(abort);
+        inFlight = false;
+        if (!stopped && visible()) timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+      }
+    }
+    function onVisibility() {
+      if (visible()) void tick();
+      else { clearTimeout(timer); timer = undefined; }
+    }
+    pollNow.current = () => { void tick(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
+      pollNow.current = () => {};
+    };
+  }, [liveId]);
 
   const updateChat = useCallback((id: string, change: (chat: Chat) => Chat) => {
     setChats((current) => current.map((chat) => chat.id === id ? change(chat) : chat));
@@ -219,9 +400,37 @@ export function SmsAgentTestPage() {
     }
   }
 
+  // A live text goes at once, never waiting for Elliot: testers send 3-4 texts in a row. It shows as
+  // pending until a poll brings the server's copy (matched by message_id).
+  async function sendLive(leadId: string, body: string, retryOf?: string) {
+    const localId = retryOf ?? makeId();
+    const item: PendingText = { localId, leadId, text: body, at: now(), state: 'sending' };
+    setLivePending((current) => retryOf ? current.map((entry) => entry.localId === retryOf ? item : entry) : [...current, item]);
+    const patch = (change: Partial<PendingText> | null) => setLivePending((current) => change
+      ? current.map((entry) => entry.localId === localId ? { ...entry, ...change } : entry)
+      : current.filter((entry) => entry.localId !== localId));
+    try {
+      const response = await dashboardFetch(liveTextsUrl(leadId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: body }) });
+      const result: unknown = await response.json().catch(() => null);
+      if (!mounted.current) return;
+      if (!response.ok) { patch({ state: 'failed', error: liveErrorMessage(response.status, errorDetail(result)) }); return; }
+      const messageId = sentMessageId(result);
+      patch(messageId === null ? null : { state: 'sent', messageId });
+      pollNow.current();
+    } catch {
+      if (mounted.current) patch({ state: 'failed', error: liveErrorMessage(null) });
+    }
+  }
+
   function send(event?: FormEvent) {
     event?.preventDefault();
     const body = draft.trim();
+    if (active && liveLead) {
+      if (!body || liveDraftProblem(body)) return;
+      setDraft('');
+      void sendLive(liveLead.id, body);
+      return;
+    }
     if (!active || !body || busy || draftProblem(active, body, options)) return;
     const next = addPatientMessage(active, body, makeId(), now());
     setChats((current) => current.map((chat) => chat.id === next.id ? next : chat));
@@ -274,7 +483,9 @@ export function SmsAgentTestPage() {
   }
   async function copy() {
     if (!active) return;
-    const transcript = chatTranscript(active, options, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const transcript = isLive
+      ? live?.chat ? liveTranscript(active.title, live.chat, (at) => dayTimeOf(Date.parse(at))) : `SMS agent test (live test lead): ${active.title}\n(no messages loaded)`
+      : chatTranscript(active, options, Intl.DateTimeFormat().resolvedOptions().timeZone);
     try {
       await navigator.clipboard.writeText(transcript);
       setCopied('Copied');
@@ -291,11 +502,10 @@ export function SmsAgentTestPage() {
   }
 
   const ordered = sortChats(chats);
-  const showSetup = creating !== null;
   const setupForm = creating && <SetupForm key={formKey} initial={creating} options={options} onStart={create} onCancel={chats.length ? () => setCreating(null) : undefined} />;
 
   return <div className={styles.page}>
-    <PageHeading title="SMS agent test" subtitle="Chat with Elliot by text as a test patient. Nothing is sent or saved." />
+    <PageHeading title="SMS agent test" subtitle="Chat with Elliot by text as a test patient. Sandbox chats send and save nothing; a live test lead goes through the real system." />
     {optionsError && <Note tone="warning" action={<button type="button" className="secondary" onClick={() => setOptionsKey((key) => key + 1)}>Retry</button>}>Chat choices could not be loaded: {optionsError}</Note>}
     <div className={`${styles.layout} ${mobileView === 'list' ? styles.showList : styles.showChat}`}>
       <aside className={styles.list} aria-label="Test chats">
@@ -337,10 +547,13 @@ export function SmsAgentTestPage() {
                 <div className={styles.contact}><span className={styles.avatar} aria-hidden="true">E</span><div><strong>Elliot · Rausch PT</strong><small title={setupSummary(active.setup, options)}>{active.title}: {setupSummary(active.setup, options)}</small></div></div>
                 <div className={styles.headTools}>
                   <button type="button" className="secondary" onClick={() => void copy()}>{copied || 'Copy chat'}</button>
-                  <button type="button" className="secondary" disabled={busy || !active.messages.length} onClick={reset}>Reset chat</button>
+                  {!isLive && <button type="button" className="secondary" disabled={busy || !active.messages.length} onClick={reset}>Reset chat</button>}
                 </div>
               </div>
               <div className={styles.messages} ref={scroller} aria-live="polite">
+                {liveLead ? <LiveThread bubbles={liveBubbles} typing={liveTyping} error={live?.error ?? ''} loading={!live} name={active.title}
+                  onRetry={(item) => void sendLive(item.leadId, item.text, item.localId)}
+                  onDiscard={(item) => setLivePending((current) => current.filter((entry) => entry.localId !== item.localId))} /> : <>
                 {!active.messages.length && <p className={styles.hint}>Text Elliot as {active.setup.who === 'new' ? 'someone new' : active.setup.first_name || 'the patient'}. Try “Hi, can I book for next week?”</p>}
                 {active.messages.map((message, index) => <div key={message.id} className={styles.row}>
                   {showTimeAbove(active.messages, index) && <p className={styles.stamp}>{dayTimeOf(message.at)}</p>}
@@ -354,6 +567,7 @@ export function SmsAgentTestPage() {
                 {busy && <div className={`${styles.bubble} ${styles.theirs} ${styles.typing}`} aria-label="Elliot is typing"><i /><i /><i /></div>}
                 {!busy && activeFailure && <div className={styles.failure} role="alert"><span>{activeFailure}</span><button type="button" className="secondary" onClick={retry}>Retry</button></div>}
                 {!busy && !activeFailure && awaitingReply(active) && <div className={styles.failure}><span>This text has no reply yet.</span><button type="button" className="secondary" onClick={retry}>Get reply</button></div>}
+                </>}
               </div>
               {room?.warning && <Note tone={room.full ? 'danger' : 'warning'} action={<button type="button" className="secondary" disabled={busy} onClick={() => continueFrom(active)}>Start a new chat with the same setup</button>}>{room.warning}</Note>}
               {sendProblem && !room?.full && <p className={styles.problems} role="alert">{sendProblem}</p>}
@@ -361,13 +575,14 @@ export function SmsAgentTestPage() {
                 <label className="sr-only" htmlFor="sms-test-input">Text message</label>
                 {/* No maxLength: a pasted long text would be cut without a word; draftProblem says why it cannot go instead. */}
                 <textarea id="sms-test-input" ref={input} rows={1} value={draft} placeholder={room?.full ? 'This chat is full' : 'Text message'} disabled={room?.full} onChange={(event) => setDraft(event.target.value)} onKeyDown={onKey} />
-                <button type="submit" className={styles.send} aria-label="Send" disabled={busy || !draft.trim() || Boolean(sendProblem)}><Icon name="send" /></button>
+                <button type="submit" className={styles.send} aria-label="Send" disabled={(busy && !isLive) || !draft.trim() || Boolean(sendProblem)}><Icon name="send" /></button>
               </form>
             </>}
       </section>
 
       <details className={styles.actions} open>
-        <summary>What Elliot did{active && active.actions.length > 0 ? ` (${active.actions.length})` : ''}</summary>
+        <summary>What Elliot did{active && !isLive && active.actions.length > 0 ? ` (${active.actions.length})` : ''}</summary>
+        {liveId ? <LivePanel chat={live?.chat ?? null} /> : <>
         <p className={styles.muted}>Pretend only: nothing is booked, changed or sent.</p>
         {!active || showSetup || !active.actions.length
           ? <p className={styles.muted}>Nothing yet. Times Elliot looks up, bookings, hand-offs and statuses show here.</p>
@@ -376,6 +591,7 @@ export function SmsAgentTestPage() {
             {action.summary && <span>{action.summary}</span>}
             <small>{timeOf(action.at)}</small>
           </li>)}</ol>}
+        </>}
       </details>
     </div>
   </div>;

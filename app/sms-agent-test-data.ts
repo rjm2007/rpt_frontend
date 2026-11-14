@@ -4,6 +4,10 @@
 //
 // Chats live only in this browser (owner, 2026-11-02): the only time a chat leaves the browser is the
 // reply call, which sends that chat's setup and history to the stateless sandbox endpoint.
+//
+// Live test lead (2026-11-14): a third kind of chat that texts as a real is_test lead. The backend stores
+// each text as a real inbound text and Elliot answers through the real worker (replies saved, not texted).
+// The server is the truth: the browser keeps only the chosen lead (id, name, last 4) and polls its chat.
 
 export const OPTIONS_URL = '/api/dashboard/sms-agent-test/options';
 export const REPLY_URL = '/api/dashboard/sms-agent-test/reply';
@@ -20,7 +24,7 @@ const TURNS_WARNING = 10;
 // A new timestamp line when the chat was quiet this long, like a phone's Messages app.
 const TIME_GAP_MS = 15 * 60 * 1000;
 
-export type Who = 'existing' | 'new';
+export type Who = 'existing' | 'new' | 'live';
 export type FrontDesk = 'auto' | 'open' | 'closed';
 // Which review is open on the made-up lead (routes/sms_agent_test.py OpenReview): 'auto' = from the
 // status (Needs attention = a full review), 'front_desk' = only Elliot's own front-desk card (booking by
@@ -43,6 +47,7 @@ export type Setup = {
   model: string; // '' = the server's default model
   open_review: OpenReview;
   booked_visit: BookedVisit; // sent only for a Booked existing lead with a day and time
+  live_lead: LiveLeadRef | null; // who = 'live' only; never sent to the sandbox
 };
 
 export type Choice = { value: string; label: string };
@@ -61,7 +66,7 @@ export type ReplyAction = { kind: string; summary: string; result_code: string; 
 export type Reply = { texts: string[]; actions: ReplyAction[]; model: string; ms: number | null };
 // What the backend validates (routes/sms_agent_test.py SandboxSetupIn): status must be a real lead status
 // or absent (the backend then uses in_progress), and the birthday a date or null, never ''.
-export type WireSetup = Omit<Setup, 'status' | 'date_of_birth' | 'booked_visit'> & { status?: string; date_of_birth: string | null; booked_visit: BookedVisit | null };
+export type WireSetup = Omit<Setup, 'status' | 'date_of_birth' | 'booked_visit' | 'live_lead'> & { status?: string; date_of_birth: string | null; booked_visit: BookedVisit | null };
 // prior_actions: what Elliot did on the earlier replies (oldest first). The sandbox writes nothing, so
 // without them a case change on turn 1 was forgotten and "book me" on turn 2 booked where live refuses.
 // reason goes back as it came (only when set): the codes alone cannot tell a repeat of the same hand-off
@@ -157,6 +162,7 @@ export function defaultSetup(options: Options = EMPTY_OPTIONS): Setup {
     model: options.defaultModel,
     open_review: 'auto',
     booked_visit: { ...EMPTY_VISIT },
+    live_lead: null,
   };
 }
 
@@ -201,6 +207,8 @@ export function latestBirthday(today: Date = new Date()): string {
 // Returns the problems in plain words; empty when the chat can start.
 export function setupProblems(setup: Setup, clockMode: 'now' | 'chosen' = setup.clock ? 'chosen' : 'now'): string[] {
   const problems: string[] = [];
+  // A live lead has only one choice: which lead (its clock, front desk and model are the real ones).
+  if (setup.who === 'live') return setup.live_lead?.id ? [] : ['Pick a test lead.'];
   if (setup.who === 'existing') {
     if (!setup.first_name.trim()) problems.push('Enter a first name for the made-up lead.');
     if (setup.date_of_birth && !validDate(setup.date_of_birth)) problems.push('Birthday must be a real date.');
@@ -214,8 +222,8 @@ export function setupProblems(setup: Setup, clockMode: 'now' | 'chosen' = setup.
 // What the backend gets: a new person carries no lead details (the agent has to ask for them).
 export function requestSetup(setup: Setup): WireSetup {
   const clock = normalizeClock(setup.clock);
-  const { status: rawStatus, date_of_birth: rawBirthday, booked_visit: visit, ...rest } = setup;
-  if (setup.who === 'new') {
+  const { status: rawStatus, date_of_birth: rawBirthday, booked_visit: visit, live_lead: _live, ...rest } = setup; // eslint-disable-line @typescript-eslint/no-unused-vars
+  if (setup.who === 'new' || setup.who === 'live') {
     // A new person has no lead, so no review card to open.
     const open_review = setup.open_review === 'front_desk' || setup.open_review === 'full' ? 'auto' : setup.open_review;
     return { ...rest, open_review, clinic: '', service: '', referral_word: '', first_name: '', last_name: '', date_of_birth: null, clock, booked_visit: null };
@@ -249,6 +257,7 @@ export function clockLabel(clock: string | null): string {
 export function setupSummary(setup: Setup, options: Options = EMPTY_OPTIONS): string {
   const label = (list: Choice[], value: string) => list.find((item) => item.value === value)?.label ?? value;
   const parts: string[] = [];
+  if (setup.who === 'live') return `Live test lead${setup.live_lead?.phone_last4 ? ` ••${setup.live_lead.phone_last4}` : ''} · real system, replies not texted`;
   if (setup.who === 'new') parts.push('New person');
   else {
     parts.push(`Existing lead${setup.status ? ` (${label(options.statuses, setup.status) || statusLabel(setup.status)})` : ''}`);
@@ -279,6 +288,7 @@ export function visitLabel(setup: Setup): string {
 
 export function defaultTitle(setup: Setup): string {
   if (setup.who === 'new') return 'New person';
+  if (setup.who === 'live') return setup.live_lead?.name.trim() || 'Live test lead';
   return `${setup.first_name.trim()} ${setup.last_name.trim()}`.trim() || 'Existing lead';
 }
 
@@ -393,6 +403,7 @@ export function applyReply(chat: Chat, reply: Reply, newId: () => string, now: n
 }
 
 export function chatPreview(chat: Chat): string {
+  if (chat.setup.who === 'live') return `Live test lead${chat.setup.live_lead?.phone_last4 ? ` ••${chat.setup.live_lead.phone_last4}` : ''}`;
   const last = [...chat.messages].reverse().find((message) => message.role !== 'note');
   if (!last) return 'No messages yet';
   const body = last.text.replace(/\s+/g, ' ').trim();
@@ -476,7 +487,10 @@ function parseSetup(raw: unknown): Setup | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
   const base = defaultSetup();
-  const who: Who = record.who === 'new' ? 'new' : 'existing';
+  const who: Who = record.who === 'new' || record.who === 'live' ? record.who : 'existing';
+  const live = parseLiveLeadRef(record.live_lead);
+  // A live chat is nothing without its lead: drop it rather than open an empty one.
+  if (who === 'live' && !live) return null;
   const frontDesk = record.front_desk === 'open' || record.front_desk === 'closed' ? record.front_desk : 'auto';
   // Chats saved before these fields existed open with no visit and the old (auto) review.
   const openReview: OpenReview = record.open_review === 'none' || record.open_review === 'front_desk' || record.open_review === 'full' ? record.open_review : 'auto';
@@ -496,6 +510,7 @@ function parseSetup(raw: unknown): Setup | null {
     model: text(record.model),
     open_review: openReview,
     booked_visit: { at: normalizeClock(text(visit.at)) ?? '', therapist: text(visit.therapist), clinic: text(visit.clinic) },
+    live_lead: who === 'live' ? live : null,
   };
 }
 
@@ -547,4 +562,187 @@ export function serializeChats(chats: Chat[]): string {
 
 export function sortChats(chats: Chat[]): Chat[] {
   return [...chats].sort((a, b) => b.updated - a.updated);
+}
+
+// --- live test lead ------------------------------------------------------------------------------
+
+export const LIVE_LEADS_URL = '/api/dashboard/sms-agent-test/live/leads';
+// While the chat is open and the tab visible (owner's spec): fast enough to watch texts land.
+export const LIVE_POLL_MS = 2000;
+
+export function liveChatUrl(leadId: string): string { return `${LIVE_LEADS_URL}/${encodeURIComponent(leadId)}/chat`; }
+export function liveTextsUrl(leadId: string): string { return `${LIVE_LEADS_URL}/${encodeURIComponent(leadId)}/texts`; }
+
+// What a live chat keeps in localStorage: just enough to find and name the lead.
+export type LiveLeadRef = { id: string; name: string; phone_last4: string };
+// GET live/leads (routes/sms_agent_test.py): is_test leads only, newest first, at most 50.
+export type LiveLead = LiveLeadRef & { status: string; status_label: string; cadence_state: string; needs_review: boolean; created_at: string };
+export type LiveSender = 'patient' | 'cadence' | 'ai' | 'staff' | 'system' | null;
+export type LiveMessage = { id: number; direction: 'inbound' | 'outbound'; sender: LiveSender; body: string; at: string; from_dashboard: boolean };
+export type LiveStep = { id: string; channel: 'call' | 'sms'; day_offset: number; status: string; scheduled_for: string | null; note: string | null };
+export type LiveAction = { tool: string; result_code: string | null; at: string };
+export type LiveLeadState = { id: string; name: string; status: string; status_label: string; cadence_state: string; needs_review: boolean; review_reason: string | null };
+export type LiveChat = { lead: LiveLeadState; messages: LiveMessage[]; steps: LiveStep[]; actions: LiveAction[]; elliot_typing: boolean; hold_until: string | null };
+// A text typed here, shown at once and replaced by the polled copy (matched by message_id) once it lands.
+export type PendingText = { localId: string; leadId: string; text: string; at: number; state: 'sending' | 'sent' | 'failed'; messageId?: number; error?: string };
+
+function parseLiveLeadRef(raw: unknown): LiveLeadRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const id = text(record.id).trim();
+  return id ? { id, name: text(record.name).trim(), phone_last4: text(record.phone_last4).trim() } : null;
+}
+
+export function liveLeadRef(lead: LiveLead): LiveLeadRef {
+  return { id: lead.id, name: lead.name, phone_last4: lead.phone_last4 };
+}
+
+function iso(value: unknown): string {
+  const raw = text(value).trim();
+  return raw && !Number.isNaN(Date.parse(raw)) ? raw : '';
+}
+
+export function parseLiveLeads(raw: unknown): LiveLead[] {
+  const list = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).leads : null;
+  if (!Array.isArray(list)) return [];
+  const out: LiveLead[] = [];
+  for (const item of list) {
+    const ref = parseLiveLeadRef(item);
+    if (!ref) continue;
+    const record = item as Record<string, unknown>;
+    out.push({ ...ref, status: text(record.status).trim(), status_label: text(record.status_label).trim(), cadence_state: text(record.cadence_state).trim(), needs_review: record.needs_review === true, created_at: iso(record.created_at) });
+  }
+  return out;
+}
+
+// "Test Person ••1234 · In cadence · Active (needs review)" for the lead picker.
+export function liveLeadLabel(lead: LiveLead): string {
+  const parts = [`${lead.name || 'Unnamed lead'}${lead.phone_last4 ? ` ••${lead.phone_last4}` : ''}`];
+  const status = lead.status_label || statusLabel(lead.status);
+  if (status) parts.push(status);
+  if (lead.cadence_state) parts.push(`cadence ${statusLabel(lead.cadence_state).toLowerCase()}`);
+  return `${parts.join(' · ')}${lead.needs_review ? ' (needs review)' : ''}`;
+}
+
+const SENDERS = new Set(['patient', 'cadence', 'ai', 'staff', 'system']);
+const CHANNELS = new Set(['call', 'sms']);
+
+function int(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) ? value : null;
+}
+
+export function parseLiveChat(raw: unknown): LiveChat | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const leadRaw = record.lead && typeof record.lead === 'object' ? record.lead as Record<string, unknown> : null;
+  const id = text(leadRaw?.id).trim();
+  if (!leadRaw || !id) return null;
+  const lead: LiveLeadState = {
+    id, name: text(leadRaw.name).trim(), status: text(leadRaw.status).trim(), status_label: text(leadRaw.status_label).trim(),
+    cadence_state: text(leadRaw.cadence_state).trim(), needs_review: leadRaw.needs_review === true, review_reason: text(leadRaw.review_reason).trim() || null,
+  };
+  const items = (value: unknown) => Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
+  const messages: LiveMessage[] = [];
+  for (const item of items(record.messages)) {
+    const messageId = int(item.id);
+    if (messageId === null || (item.direction !== 'inbound' && item.direction !== 'outbound')) continue;
+    const sender = typeof item.sender === 'string' && SENDERS.has(item.sender) ? item.sender as LiveSender : null;
+    messages.push({ id: messageId, direction: item.direction, sender, body: text(item.body), at: iso(item.at), from_dashboard: item.from_dashboard === true });
+  }
+  const steps: LiveStep[] = [];
+  for (const item of items(record.steps)) {
+    const stepId = text(item.id).trim();
+    if (!stepId) continue;
+    steps.push({
+      id: stepId, channel: CHANNELS.has(text(item.channel)) ? item.channel as LiveStep['channel'] : 'sms', day_offset: int(item.day_offset) ?? 0,
+      status: text(item.status).trim(), scheduled_for: iso(item.scheduled_for) || null, note: text(item.note).trim() || null,
+    });
+  }
+  const actions: LiveAction[] = items(record.actions).map((item) => ({ tool: text(item.tool).trim() || 'action', result_code: text(item.result_code).trim() || null, at: iso(item.at) }));
+  return { lead, messages, steps, actions, elliot_typing: record.elliot_typing === true, hold_until: iso(record.hold_until) || null };
+}
+
+// How a polled text is drawn: the patient on the right, Elliot on the left, anything else on the left
+// with a small label and its own colour so a schedule text is never mistaken for Elliot.
+export type BubbleKind = 'patient' | 'elliot' | 'schedule' | 'staff' | 'system';
+export function bubbleKind(message: Pick<LiveMessage, 'direction' | 'sender'>): BubbleKind {
+  if (message.direction === 'inbound') return 'patient';
+  if (message.sender === 'ai') return 'elliot';
+  if (message.sender === 'cadence') return 'schedule';
+  if (message.sender === 'staff') return 'staff';
+  return 'system';
+}
+export const BUBBLE_LABELS: Record<BubbleKind, string> = { patient: '', elliot: '', schedule: 'Schedule text', staff: 'Staff', system: 'System' };
+
+// One list to draw: the polled texts, then the ones typed here that the server does not show yet.
+export type LiveBubble = { key: string; kind: BubbleKind; text: string; at: number; pending?: PendingText };
+export function mergeLiveMessages(messages: LiveMessage[], pending: PendingText[], leadId: string): LiveBubble[] {
+  const seen = new Set(messages.map((message) => message.id));
+  const out: LiveBubble[] = messages.map((message) => ({ key: `m${message.id}`, kind: bubbleKind(message), text: message.body, at: Date.parse(message.at) || 0 }));
+  for (const item of pending) {
+    if (item.leadId !== leadId || (item.messageId !== undefined && seen.has(item.messageId))) continue;
+    out.push({ key: `p${item.localId}`, kind: 'patient', text: item.text, at: item.at, pending: item });
+  }
+  return out;
+}
+
+// After a poll: forget the typed texts the server now shows (the polled copy replaced them).
+export function prunePending(pending: PendingText[], leadId: string, messages: LiveMessage[]): PendingText[] {
+  const seen = new Set(messages.map((message) => message.id));
+  const next = pending.filter((item) => item.leadId !== leadId || item.messageId === undefined || !seen.has(item.messageId));
+  return next.length === pending.length ? pending : next;
+}
+
+// Timestamp line above a live bubble (first one, after a quiet gap) and joined bubbles (same kind in a
+// row, no gap), like showTimeAbove / sameSenderAsPrevious for the sandbox.
+export function liveTimeAbove(bubbles: LiveBubble[], index: number): boolean {
+  return index === 0 || bubbles[index].at - bubbles[index - 1].at >= TIME_GAP_MS;
+}
+export function liveJoined(bubbles: LiveBubble[], index: number): boolean {
+  return index > 0 && bubbles[index - 1].kind === bubbles[index].kind && !liveTimeAbove(bubbles, index);
+}
+
+// POST texts answers {ok, message_id}; null when the id is missing (the pending copy is then dropped).
+export function sentMessageId(body: unknown): number | null {
+  return body && typeof body === 'object' ? int((body as Record<string, unknown>).message_id) : null;
+}
+
+export function liveDraftProblem(draft: string): string {
+  const body = draft.trim();
+  return body.length > MAX_MESSAGE_LENGTH ? `This text is ${body.length} characters; one text can be at most ${MAX_MESSAGE_LENGTH}. Shorten it to send.` : '';
+}
+
+// "Day 3 · Call" for the Schedule list.
+export function stepLabel(step: Pick<LiveStep, 'channel' | 'day_offset'>): string {
+  return `Day ${step.day_offset} · ${step.channel === 'call' ? 'Call' : 'Text'}`;
+}
+export function stepStatusLabel(status: string): string { return statusLabel(status) || 'Unknown'; }
+export function stepSkipped(step: Pick<LiveStep, 'status'>): boolean { return step.status.trim().toLowerCase() === 'skipped'; }
+
+// The live endpoints' errors: the backend's detail first (it says why), plain words otherwise.
+export function liveErrorMessage(status: number | null, detail = ''): string {
+  if (status === null) return 'No answer from the server. Check the connection.';
+  if (detail) return detail;
+  if (status === 404) return 'Not a test lead, or live testing is turned off on the server.';
+  if (status === 409) return 'This lead is not the active lead on its phone, so its texts would go to another lead.';
+  if (status === 422 || status === 400) return 'The server refused this text.';
+  if (status === 429) return 'Too many texts just now. Wait a moment, then send again.';
+  if (status === 403) return 'You do not have access to live testing.';
+  return 'The server could not take this just now. Try again.';
+}
+
+// Plain text for an email, from the server's copy of the chat.
+export function liveTranscript(title: string, chat: LiveChat, formatAt: (iso: string) => string): string {
+  const lines = [`SMS agent test (live test lead): ${title}`, `Status: ${chat.lead.status_label || statusLabel(chat.lead.status)}${chat.lead.needs_review ? ' · needs review' : ''}`, ''];
+  if (!chat.messages.length) lines.push('(no messages)');
+  for (const message of chat.messages) {
+    const kind = bubbleKind(message);
+    const who = kind === 'patient' ? 'Patient' : kind === 'elliot' ? 'Elliot' : BUBBLE_LABELS[kind];
+    lines.push(`[${message.at ? formatAt(message.at) : '?'}] ${who}: ${message.body}`);
+  }
+  if (chat.actions.length) {
+    lines.push('', 'What Elliot did:');
+    for (const action of chat.actions) lines.push(`- ${actionLabel(action.tool)}${action.result_code ? ` (${action.result_code})` : ''}`);
+  }
+  return lines.join('\n');
 }

@@ -1,6 +1,6 @@
 /* SMS agent test page (sms-agent-test.tsx). Uses the dashboard's tokens from globals.css. */
-.page { --bubble-mine: #0b84ff; --bubble-mine-ink: #fff; --bubble-theirs: #e9e9eb; --bubble-theirs-ink: #101828; }
-:global([data-theme="dark"]) .page { --bubble-theirs: #26324a; --bubble-theirs-ink: #e6ebf4; }
+.page { --bubble-mine: #0b84ff; --bubble-mine-ink: #fff; --bubble-theirs: #e9e9eb; --bubble-theirs-ink: #101828; --bubble-other: #fff8e6; --bubble-other-ink: #5c3b00; --bubble-other-line: #f0c96a; --skip-bg: #fff4e5; --skip-line: #f5a524; }
+:global([data-theme="dark"]) .page { --bubble-theirs: #26324a; --bubble-theirs-ink: #e6ebf4; --bubble-other: #33290f; --bubble-other-ink: #f3dca2; --bubble-other-line: #7a5d1a; --skip-bg: #33260f; --skip-line: #b07a1c; }
 
 .muted { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .noteBody { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; justify-content: space-between; width: 100%; }
@@ -99,6 +99,30 @@
 .actions li code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--soft-blue); color: var(--accent-ink); }
 .actions li span { color: var(--ink-2); line-height: 1.4; overflow-wrap: anywhere; }
 .actions li small { color: var(--muted); font-size: 11px; }
+
+/* Live test lead */
+.livePick { display: grid; gap: 10px; }
+.pickRow { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.pickRow label { flex: 1 1 260px; min-width: 0; display: grid; gap: 6px; font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.pickRow select { width: 100%; min-width: 0; }
+.pickRow :global(.secondary) { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; }
+.bubbleLabel { margin: 10px 4px 0; font-size: 11px; font-weight: 650; color: var(--muted); align-self: flex-start; }
+.bubbleLabel + .bubble { margin-top: 3px; }
+.other { background: var(--bubble-other); color: var(--bubble-other-ink); border: 1px dashed var(--bubble-other-line); }
+.pendingBubble { opacity: .72; }
+.failedBubble { opacity: 1; outline: 2px solid var(--error-ink, #b42318); outline-offset: 1px; }
+.sendState { margin: 3px 4px 0; font-size: 11px; color: var(--muted); align-self: flex-end; }
+.leadFacts { margin: 10px 0 0; display: grid; gap: 4px; font-size: 13px; }
+.leadFacts div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+.leadFacts dt { color: var(--muted); }
+.leadFacts dd { margin: 0; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.leadFacts dd span { font-weight: 400; color: var(--ink-2); }
+.hold { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--skip-line); background: var(--skip-bg); color: var(--ink); font-size: 13px; font-weight: 600; }
+.panelHead { margin: 16px 0 0; font-size: 13.5px; font-weight: 680; }
+.actions .steps li { border-left-color: var(--line); }
+.actions .steps li.stepSkipped { border-left-color: var(--skip-line); background: var(--skip-bg); }
+.stepStatus { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.stepSkipped .stepStatus { color: var(--ink); }
 
 /* Phone width: one pane at a time, like Messages (list, or the open chat with a Back button). */
 @media (max-width: 900px) {

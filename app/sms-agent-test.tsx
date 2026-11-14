@@ -11,7 +11,7 @@ import { dashboardFetch } from './dashboard-client';
 import { visitWhen } from './display';
 import styles from './sms-agent-test.module.css';
 import {
-  actionLabel, addPatientMessage, applyReply, awaitingReply, chatPreview, chatRoom, chatTranscript, continueChat, defaultSetup,
+  actionLabel, addPatientMessage, answeredTextId, applyReply, awaitingReply, chatPreview, chatRoom, chatTranscript, continueChat, defaultSetup,
   draftProblem, EMPTY_OPTIONS, errorDetail, FRONT_DESK_LABELS, latestBirthday, newChat, OPEN_REVIEW_LABELS, visitApplies, normalizeClock, OPTIONS_URL, parseOptions, parseReply,
   parseStoredChats, renameChat, REPLY_URL, replyErrorMessage, replyRequestFor, resetChat, sameSenderAsPrevious,
   serializeChats, setupProblems, setupSummary, showTimeAbove, sortChats, STORAGE_KEY,
@@ -22,6 +22,8 @@ import {
 
 // The model can take 10-30 s with tool rounds; past this the page stops waiting and offers Retry.
 const REPLY_TIMEOUT_MS = 90_000;
+// Texts sent within this pause get one reply together, like the real worker's quiet window (15 s there).
+const QUIET_MS = 2_500;
 
 // Stamps are taken outside any component so render stays pure (same as assistant.tsx's touch()).
 function now() { return Date.now(); }
@@ -258,6 +260,8 @@ export function SmsAgentTestPage() {
   const [optionsKey, setOptionsKey] = useState(0);
   const [pending, setPending] = useState<Set<string>>(() => new Set());
   const [failure, setFailure] = useState<Failure | null>(null);
+  // Chats with a patient text sent from the box and waiting for its reply (after the quiet pause).
+  const [queued, setQueued] = useState<Set<string>>(() => new Set());
   const [draft, setDraft] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('chat');
@@ -388,8 +392,14 @@ export function SmsAgentTestPage() {
       if (!response.ok) throw Object.assign(new Error(replyErrorMessage(response.status, errorDetail(body))), { shown: true });
       const reply = parseReply(body);
       // The chat may have been reset or deleted while Elliot was typing: only apply to the same text.
-      updateChat(chat.id, (current) => awaitingReply(current) && current.messages[current.messages.length - 1].id === chat.messages[chat.messages.length - 1].id
-        ? applyReply(current, reply, makeId, now()) : current);
+      // The chat may have been reset or deleted while Elliot was typing: only apply while the text it
+      // answers is still there and still unanswered.
+      const answered = answeredTextId(chat);
+      updateChat(chat.id, (current) => {
+        const at = current.messages.findIndex((message) => message.id === answered);
+        return at >= 0 && current.messages[at + 1]?.role !== 'elliot' && current.messages[at + 1]?.role !== 'note'
+          ? applyReply(current, reply, makeId, now(), answered ?? undefined) : current;
+      });
     } catch (error) {
       const message = (error as { shown?: boolean }).shown ? (error as Error).message
         : (error as Error).name === 'AbortError' ? replyErrorMessage(504) : replyErrorMessage(null);
@@ -431,12 +441,24 @@ export function SmsAgentTestPage() {
       void sendLive(liveLead.id, body);
       return;
     }
-    if (!active || !body || busy || draftProblem(active, body, options)) return;
+    // Never blocked while Elliot is typing: testers send 3-4 texts in a row, as patients do.
+    if (!active || !body || draftProblem(active, body, options)) return;
     const next = addPatientMessage(active, body, makeId(), now());
     setChats((current) => current.map((chat) => chat.id === next.id ? next : chat));
+    setQueued((current) => new Set(current).add(next.id));
     setDraft('');
-    void requestReply(next);
   }
+  // A queued chat asks for its reply once the patient pauses and no reply is running; each new text
+  // restarts the pause. Texts sent while Elliot was typing get the next reply.
+  useEffect(() => {
+    if (!active || isLive || busy || !queued.has(active.id) || !awaitingReply(active)) return;
+    const chat = active;
+    const timer = setTimeout(() => {
+      setQueued((current) => { const next = new Set(current); next.delete(chat.id); return next; });
+      void requestReply(chat);
+    }, QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [active, isLive, busy, queued]); // eslint-disable-line react-hooks/exhaustive-deps
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
   }
@@ -566,7 +588,7 @@ export function SmsAgentTestPage() {
                 </div>)}
                 {busy && <div className={`${styles.bubble} ${styles.theirs} ${styles.typing}`} aria-label="Elliot is typing"><i /><i /><i /></div>}
                 {!busy && activeFailure && <div className={styles.failure} role="alert"><span>{activeFailure}</span><button type="button" className="secondary" onClick={retry}>Retry</button></div>}
-                {!busy && !activeFailure && awaitingReply(active) && <div className={styles.failure}><span>This text has no reply yet.</span><button type="button" className="secondary" onClick={retry}>Get reply</button></div>}
+                {!busy && !activeFailure && !queued.has(active.id) && awaitingReply(active) && <div className={styles.failure}><span>This text has no reply yet.</span><button type="button" className="secondary" onClick={retry}>Get reply</button></div>}
                 </>}
               </div>
               {room?.warning && <Note tone={room.full ? 'danger' : 'warning'} action={<button type="button" className="secondary" disabled={busy} onClick={() => continueFrom(active)}>Start a new chat with the same setup</button>}>{room.warning}</Note>}
@@ -575,7 +597,7 @@ export function SmsAgentTestPage() {
                 <label className="sr-only" htmlFor="sms-test-input">Text message</label>
                 {/* No maxLength: a pasted long text would be cut without a word; draftProblem says why it cannot go instead. */}
                 <textarea id="sms-test-input" ref={input} rows={1} value={draft} placeholder={room?.full ? 'This chat is full' : 'Text message'} disabled={room?.full} onChange={(event) => setDraft(event.target.value)} onKeyDown={onKey} />
-                <button type="submit" className={styles.send} aria-label="Send" disabled={(busy && !isLive) || !draft.trim() || Boolean(sendProblem)}><Icon name="send" /></button>
+                <button type="submit" className={styles.send} aria-label="Send" disabled={!draft.trim() || Boolean(sendProblem)}><Icon name="send" /></button>
               </form>
             </>}
       </section>

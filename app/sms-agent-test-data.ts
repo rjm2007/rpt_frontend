@@ -393,13 +393,24 @@ export function replyMeta(reply: Reply): string {
 }
 
 // Several texts in one reply become separate bubbles; no texts = Elliot stays quiet (a note says so).
-export function applyReply(chat: Chat, reply: Reply, newId: () => string, now: number): Chat {
+// `afterId`: the patient text the reply answers. Texts sent while Elliot was typing stay after the
+// reply (they get their own reply next), as the real worker answers them in a second job.
+export function applyReply(chat: Chat, reply: Reply, newId: () => string, now: number, afterId?: string): Chat {
   const meta = replyMeta(reply);
   const bubbles: Message[] = reply.texts.length
     ? reply.texts.map((body, index) => ({ id: newId(), role: 'elliot' as const, text: body, at: now, ...(index === reply.texts.length - 1 && meta ? { meta } : {}) }))
     : [{ id: newId(), role: 'note', text: 'Elliot would not reply to this text.', at: now, ...(meta ? { meta } : {}) }];
   const actions: ActionLog[] = reply.actions.map((action) => ({ id: newId(), ...action, at: now }));
-  return { ...chat, messages: [...chat.messages, ...bubbles], actions: [...chat.actions, ...actions], updated: now };
+  const at = afterId === undefined ? -1 : chat.messages.findIndex((message) => message.id === afterId);
+  const messages = at < 0 ? [...chat.messages, ...bubbles]
+    : [...chat.messages.slice(0, at + 1), ...bubbles, ...chat.messages.slice(at + 1)];
+  return { ...chat, messages, actions: [...chat.actions, ...actions], updated: now };
+}
+
+// The patient text a reply request answers (the chat's last patient text when it was sent).
+export function answeredTextId(chat: Chat): string | null {
+  for (let index = chat.messages.length - 1; index >= 0; index -= 1) if (chat.messages[index].role === 'patient') return chat.messages[index].id;
+  return null;
 }
 
 export function chatPreview(chat: Chat): string {

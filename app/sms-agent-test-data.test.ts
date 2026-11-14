@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  actionLabel, addPatientMessage, applyReply, chatRoom, continueChat, draftProblem, awaitingReply, chatPreview, chatTranscript, clockLabel, defaultSetup,
+  actionLabel, addPatientMessage, answeredTextId, applyReply, chatRoom, continueChat, draftProblem, awaitingReply, chatPreview, chatTranscript, clockLabel, defaultSetup,
   defaultTitle, errorDetail, latestBirthday, MAX_CHATS, newChat, normalizeClock, parseOptions, parseReply, parseStoredChats,
   renameChat, replyErrorMessage, replyRequestFor, requestSetup, resetChat, sameSenderAsPrevious, serializeChats,
   setupProblems, setupSummary, showTimeAbove, STORAGE_KEY, visitLabel, type Chat, type Setup,
@@ -499,4 +499,23 @@ test('live transcript lists the texts with who sent them and Elliot actions', ()
     '[10:00 AM] Patient: hi', '[10:00 AM] Elliot: Hello!', '[10:00 AM] Schedule text: Reminder',
     '', 'What Elliot did:', '- Booking (booked)',
   ].join('\n'));
+});
+
+test('several texts in a row: one reply answers them all; a text sent while Elliot types gets the next reply', () => {
+  let chat = newChat(existing(), 'c1', 0);
+  chat = addPatientMessage(chat, 'hi', ids(), 1);
+  chat = addPatientMessage(chat, 'can I book', ids(), 2);
+  chat = addPatientMessage(chat, 'next week', ids(), 3);
+  const asked = chat;
+  const request = replyRequestFor(asked)!;
+  assert.equal(request.message, 'next week');
+  assert.deepEqual(request.history, [{ role: 'patient', text: 'hi' }, { role: 'patient', text: 'can I book' }]);
+  const answered = answeredTextId(asked)!;
+  chat = addPatientMessage(chat, 'mornings please', ids(), 4); // sent while Elliot was typing
+  chat = applyReply(chat, { texts: ['Sure, which day?'], actions: [], model: '', ms: null }, ids, 5, answered);
+  assert.deepEqual(chat.messages.map((m) => m.text), ['hi', 'can I book', 'next week', 'Sure, which day?', 'mornings please']);
+  assert.equal(awaitingReply(chat), true);
+  const next = replyRequestFor(chat)!;
+  assert.equal(next.message, 'mornings please');
+  assert.equal(next.history.at(-1)?.text, 'Sure, which day?');
 });

@@ -14,6 +14,7 @@ import { SmsAgentTestPage } from './sms-agent-test';
 import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev } from './display';
 import type { StaffUser } from './session';
 import { dashboardFetch } from './dashboard-client';
+import { startPoll } from './poll';
 import { ResolveDialog, ReviewCard, ReviewChoices } from './review-panel';
 import { filterReviews, groupCounts, inReviewQueue, REVIEW_GROUPS, reviewAge, reviewOf, stageAfter } from './review';
 import type { ReviewChoice, ReviewGroup } from './dashboard-data';
@@ -249,11 +250,9 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
         .catch((error) => { if (error?.name !== 'AbortError') setConnection('offline'); });
     }
     refresh();
-    const interval = window.setInterval(() => { if (!document.hidden) refresh(); }, slowSnapshot ? 60000 : 20000);
-    const onVisible = () => { if (!document.hidden) refresh(); };
-    document.addEventListener('visibilitychange', onVisible);
+    const stopPoll = startPoll(refresh, slowSnapshot ? 60000 : 20000);
     window.addEventListener(REFRESH_SNAPSHOT, refresh);
-    return () => { controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener(REFRESH_SNAPSHOT, refresh); };
+    return () => { controller.abort(); stopPoll(); window.removeEventListener(REFRESH_SNAPSHOT, refresh); };
   }, [reloadKey, slowSnapshot]);
 
   useEffect(() => {
@@ -261,14 +260,14 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     const requestedLeadId = leadId;
     const controller = new AbortController();
     let last = '';
-    let interval = 0;
+    let stopPoll = () => {};
     let delay = 0;
     function refresh() {
       dashboardFetch(`/api/dashboard/leads/${requestedLeadId}`, { signal: controller.signal })
         .then((response) => {
           if (response.status === 404) {
             // Deleted elsewhere: stop polling, and leave only if this lead is still the page.
-            window.clearInterval(interval); window.clearTimeout(delay);
+            stopPoll(); window.clearTimeout(delay);
             if (window.location.pathname.startsWith(`/leads/${requestedLeadId}`)) router.replace('/leads');
             throw new Error('lead not found');
           }
@@ -283,11 +282,9 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     }
     refresh();
     // Started 10 s after the snapshot timer, so the two polls do not land together.
-    delay = window.setTimeout(() => { interval = window.setInterval(() => { if (!document.hidden) refresh(); }, 20000); }, 10000);
-    const onVisible = () => { if (!document.hidden) refresh(); };
-    document.addEventListener('visibilitychange', onVisible);
+    delay = window.setTimeout(() => { stopPoll = startPoll(refresh, 20000); }, 10000);
     window.addEventListener(REFRESH_DETAIL, refresh);
-    return () => { controller.abort(); window.clearTimeout(delay); window.clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener(REFRESH_DETAIL, refresh); };
+    return () => { controller.abort(); window.clearTimeout(delay); stopPoll(); window.removeEventListener(REFRESH_DETAIL, refresh); };
   }, [leadId, router, reloadKey]);
 
   // The account pop-up is a native <details>: close it on a click outside, Escape, or a page change.
@@ -747,9 +744,8 @@ function LeadBoard({ owner, owners, onOwner, search, location, stage, views, sea
       if (document.hidden || current?.key !== key || !current.columns) return;
       fetchColumns(shownCounts(current.columns), controller.signal).then(merge).catch(() => undefined);
     }
-    const interval = window.setInterval(refresh, 20000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', refresh); };
+    const stopPoll = startPoll(refresh, 20000);
+    return () => { controller.abort(); stopPoll(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 

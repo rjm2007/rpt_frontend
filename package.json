@@ -22,7 +22,8 @@
     "test:leads": "node --experimental-strip-types --test app/lead-list.test.ts",
     "test:origin": "node --experimental-strip-types --test app/dashboard-origin.test.ts",
     "test:sms-agent": "node --experimental-strip-types --test app/sms-agent-test-data.test.ts",
-    "test:try": "node --experimental-strip-types --test app/try/try-data.test.ts"
+    "test:try": "node --experimental-strip-types --test app/try/try-data.test.ts",
+    "test:poll": "node --experimental-strip-types --test app/poll.test.ts"
   },
   "dependencies": {
     "next": "16.3.8",

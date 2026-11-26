@@ -8,13 +8,10 @@ export const COUNTRIES: { code: CountryCode; label: string; placeholder: string 
   { code: '+91', label: '🇮🇳 +91', placeholder: '98765 43210' },
 ];
 
-// value = the booking engine's case type name (backend checks it against case_types).
-export const CASES = [
-  { value: 'Physical Therapy', label: 'Physical therapy' },
-  { value: 'Physical Therapy - Pelvic', label: 'Pelvic health' },
-] as const;
+import { findClinic, offers, servicesAt, type ClinicDirectory } from '../clinics.ts';
 
-export type CaseType = (typeof CASES)[number]['value'];
+// Clinics and services come from the database (GET /api/try, 2026-11-26), never from this file.
+export const OPTIONS_URL = '/api/try';
 
 export type DemoForm = {
   firstName: string;
@@ -22,7 +19,8 @@ export type DemoForm = {
   countryCode: CountryCode;
   phone: string;
   birthDate: string; // as typed: MM/DD/YYYY
-  caseType: CaseType;
+  location: string; // a clinic name from the options; '' = the practice's default clinic
+  caseType: string; // a service that clinic offers; '' = the backend's default
   consent: boolean;
 };
 
@@ -75,10 +73,15 @@ export function isoBirthDate(value: string, today: Date = new Date()): string | 
 }
 
 /** The first problem to show, or null when the form can be sent. */
-export function formProblem(form: DemoForm): string | null {
+export function formProblem(form: DemoForm, directory?: ClinicDirectory): string | null {
   if (!form.firstName.trim() || !form.lastName.trim()) return 'Please enter your first and last name.';
   if (digitsOf(form.phone).length !== 10) return 'Please enter a 10-digit mobile number.';
   if (!isoBirthDate(form.birthDate)) return 'Please enter your date of birth as MM / DD / YYYY.';
+  // Only with the options loaded: without them the backend picks its default clinic and service.
+  if (directory?.clinics.length) {
+    if (!findClinic(directory, form.location)) return 'Please choose a clinic.';
+    if (!offers(directory, form.location, form.caseType)) return 'Please choose what the visit is for.';
+  }
   if (!form.consent) return 'Please agree to calls and texts so we can reach you.';
   return null;
 }
@@ -92,13 +95,21 @@ export function requestBody(form: DemoForm, idempotencyKey: string) {
     country_code: form.countryCode,
     phone: digitsOf(form.phone),
     date_of_birth: isoBirthDate(form.birthDate),
-    case_type: form.caseType,
+    case_type: form.caseType.trim() || null,
+    location: form.location.trim() || null,
     contact_consent: form.consent,
   };
 }
 
+/** The visit types a clinic offers, as the form's choices (database names). */
+export function visitChoices(directory: ClinicDirectory, location: string): string[] {
+  return location ? servicesAt(directory, location) : [];
+}
+
 /** What to tell the visitor when the server says no. */
-export function errorMessage(status: number): string {
+export function errorMessage(status: number, message?: unknown): string {
+  // The clinic / service refusal's own sentence (api/try/route.ts passes only that one through).
+  if (status === 422 && typeof message === 'string' && message.trim()) return message.trim();
   if (status === 422) return 'Please check your details and try again.';
   if (status === 429) return 'Lots of people are trying this right now. Please try again in a few minutes.';
   return 'Something went wrong on our side. Please try again.';

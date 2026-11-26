@@ -23,6 +23,7 @@
     "test:origin": "node --experimental-strip-types --test app/dashboard-origin.test.ts",
     "test:sms-agent": "node --experimental-strip-types --test app/sms-agent-test-data.test.ts",
     "test:try": "node --experimental-strip-types --test app/try/try-data.test.ts",
+    "test:clinics": "node --experimental-strip-types --test app/clinics.test.ts",
     "test:poll": "node --experimental-strip-types --test app/poll.test.ts"
   },
   "dependencies": {

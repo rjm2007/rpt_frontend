@@ -1,9 +1,9 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import { defaultClinic, EMPTY_DIRECTORY, keepService, parseDirectory, type ClinicDirectory } from '../clinics';
 import styles from './try.module.css';
 import {
-  CASES,
   COUNTRIES,
   type CountryCode,
   type DemoForm,
@@ -11,12 +11,14 @@ import {
   formatBirthDate,
   formatPhone,
   formProblem,
+  OPTIONS_URL,
   readPhone,
   requestBody,
+  visitChoices,
 } from './try-data';
 
 const EMPTY: DemoForm = {
-  firstName: '', lastName: '', countryCode: '+1', phone: '', birthDate: '', caseType: 'Physical Therapy', consent: true,
+  firstName: '', lastName: '', countryCode: '+1', phone: '', birthDate: '', location: '', caseType: '', consent: true,
 };
 const newKey = () => `try-${crypto.randomUUID()}`;
 
@@ -28,6 +30,28 @@ export function TryForm() {
   const [busy, setBusy] = useState(false);
   const [doneName, setDoneName] = useState<string | null>(null);
 
+  // Clinics and what each offers, from the database. Until they load (or if they fail) the form
+  // still works: the backend then uses the practice's default clinic and service.
+  const [directory, setDirectory] = useState<ClinicDirectory>(EMPTY_DIRECTORY);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(OPTIONS_URL, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body) => {
+        const loaded = parseDirectory(body);
+        if (!loaded.clinics.length) return;
+        setDirectory(loaded);
+        // Pre-pick the default clinic and its first service; keep anything already chosen.
+        setForm((current) => {
+          const location = current.location || defaultClinic(loaded);
+          return { ...current, location, caseType: keepService(loaded, location, current.caseType) };
+        });
+      })
+      .catch(() => { /* no options: the backend defaults apply */ });
+    return () => controller.abort();
+  }, []);
+  const visits = visitChoices(directory, form.location);
+
   const country = COUNTRIES.find((item) => item.code === form.countryCode) ?? COUNTRIES[0];
   const set = (patch: Partial<DemoForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -36,7 +60,7 @@ export function TryForm() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const problem = formProblem(form);
+    const problem = formProblem(form, directory);
     if (problem) {
       setError(problem);
       return;
@@ -50,7 +74,8 @@ export function TryForm() {
         body: JSON.stringify(requestBody(form, key)),
       });
       if (!response.ok) {
-        setError(errorMessage(response.status));
+        const refused = await response.json().catch(() => ({})) as { message?: unknown };
+        setError(errorMessage(response.status, refused.message));
         return;
       }
       const result = await response.json().catch(() => ({})) as { first_name?: string };
@@ -63,7 +88,8 @@ export function TryForm() {
   }
 
   function startOver() {
-    setForm(EMPTY);
+    const location = defaultClinic(directory);
+    setForm({ ...EMPTY, location, caseType: keepService(directory, location, '') });
     setKey(newKey());
     setDoneName(null);
     setError('');
@@ -123,18 +149,35 @@ export function TryForm() {
                   value={form.birthDate} onChange={(e) => set({ birthDate: formatBirthDate(e.target.value) })} required />
               </label>
 
-              <fieldset className={styles.choice}>
-                <legend>What&apos;s the visit for?</legend>
-                <div className={styles.options}>
-                  {CASES.map((item) => (
-                    <label key={item.value} className={styles.option}>
-                      <input type="radio" name="case" value={item.value} checked={form.caseType === item.value}
-                        onChange={() => set({ caseType: item.value })} />
-                      <span>{item.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+              {directory.clinics.length > 1 && (
+                <fieldset className={styles.choice}>
+                  <legend>Which clinic?</legend>
+                  <div className={styles.options}>
+                    {directory.clinics.map((clinic) => (
+                      <label key={clinic.name} className={styles.option}>
+                        <input type="radio" name="location" value={clinic.name} checked={form.location === clinic.name}
+                          onChange={() => set({ location: clinic.name, caseType: keepService(directory, clinic.name, form.caseType) })} />
+                        <span>{clinic.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+
+              {visits.length > 0 && (
+                <fieldset className={styles.choice}>
+                  <legend>What&apos;s the visit for?</legend>
+                  <div className={styles.options}>
+                    {visits.map((visit) => (
+                      <label key={visit} className={styles.option}>
+                        <input type="radio" name="case" value={visit} checked={form.caseType === visit}
+                          onChange={() => set({ caseType: visit })} />
+                        <span>{visit}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
 
               <label className={styles.consent}>
                 <input type="checkbox" checked={form.consent} onChange={(e) => set({ consent: e.target.checked })} />

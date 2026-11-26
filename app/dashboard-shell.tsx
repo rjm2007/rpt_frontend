@@ -11,6 +11,8 @@ import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot,
 import { activeFilterCount, ALL_OWNERS, BOARD_BATCH, createdByDay, LIST_BATCH, LIST_STATE_KEY, leadBoardUrl, leadListUrl, listSubtitle, NO_FILTERS, PAGE_SIZES, pageCount, pageRows, readListState, refreshPlan, replaceColumns, shouldLoadMore, SOURCE_LABELS, type LeadFilters, type LeadSource, type ListState } from './lead-list';
 import { AssistantDock, AssistantPage, ThemeToggle, setLeadDragData } from './assistant';
 import { SmsAgentTestPage } from './sms-agent-test';
+import { clinicNames, findClinic } from './clinics';
+import { useClinicDirectory } from './use-clinics';
 import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev } from './display';
 import type { StaffUser } from './session';
 import { dashboardFetch } from './dashboard-client';
@@ -27,7 +29,6 @@ const statusMeta: Record<LeadStage, { label: string }> = {
   closed: { label: 'Closed' },
 };
 
-const locations = ['Dana Point', 'Laguna Niguel', 'Mission Viejo'];
 // After a save, the page re-reads its data through these (the poll timers keep running).
 const REFRESH_SNAPSHOT = 'rpt:refresh-snapshot';
 const REFRESH_DETAIL = 'rpt:refresh-detail';
@@ -221,14 +222,20 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileMenuOpen]);
 
+  // The clinics come from the database (owner, 2026-11-26), never from this file.
+  const { directory: clinics, loaded: clinicsLoaded } = useClinicDirectory();
+  const locations = clinicNames(clinics);
   // The clinic picker is remembered like the theme, so a reload or a lead opened in a new tab keeps it.
+  // Restored once the clinics are known: a clinic since closed in the database falls back to All Locations.
   useEffect(() => {
+    if (!clinicsLoaded) return;
     try {
       const saved = window.localStorage.getItem('rpt-location');
+      const known = findClinic(clinics, saved)?.name;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after mount
-      if (saved && locations.includes(saved)) setSelectedLocationState(saved);
+      if (known) setSelectedLocationState(known);
     } catch { /* storage blocked: All Locations */ }
-  }, []);
+  }, [clinicsLoaded, clinics]);
   function setSelectedLocation(value: string) {
     setSelectedLocationState(value);
     try { window.localStorage.setItem('rpt-location', value); } catch { /* storage blocked: not remembered */ }
@@ -315,7 +322,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
       const response = await dashboardFetch(`/api/dashboard/${path}`, {
         method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
       });
-      const data = await response.json().catch(() => ({})) as { detail?: string };
+      const data = await response.json().catch(() => ({})) as { detail?: unknown };
       if (!response.ok) {
         throw new Error(clientErrorMessage(data.detail, failureCopy));
       }
@@ -457,7 +464,7 @@ function renderPage(path: string, view: string | null, query: string | null, sta
   if (/^\/leads\/[0-9a-f-]+\/cadence$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="cadence" action={action} role={role}><LeadCadencePage detail={leadDetail!} action={action} role={role} /></LeadFrame>;
   // A lead with no visit gets an empty state, not an empty day of the whole clinic's calendar.
   if (/^\/leads\/[0-9a-f-]+\/appointments$/i.test(path) && !leadDetail!.booking && !leadDetail!.appointments.length) return <LeadFrame detail={leadDetail!} tab="appointments" action={action} role={role}><Panel><div className="empty-appointment"><span aria-hidden="true"><CalendarGlyph /></span><h2>No appointments yet</h2><p>Visits booked in Stride for this lead will show here.</p></div></Panel></LeadFrame>;
-  if (/^\/leads\/[0-9a-f-]+\/appointments$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="appointments" action={action} role={role}><AppointmentsPage userId={userId} snapshot={snapshot} location="All Locations" leadId={leadDetail!.lead.id} initialDay={leadDetail!.booking?.start_utc ? calendarDay(leadDetail!.booking.start_utc) : leadDetail!.appointments[0]?.start_utc ? calendarDay(String(leadDetail!.appointments[0].start_utc)) : undefined} /></LeadFrame>;
+  if (/^\/leads\/[0-9a-f-]+\/appointments$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="appointments" action={action} role={role}><AppointmentsPage userId={userId} snapshot={snapshot} location="All Locations" leadId={leadDetail!.lead.id} initialDay={leadDetail!.booking?.start_utc ? calendarDay(leadDetail!.booking.start_utc, leadDetail!.booking.timezone || undefined) : leadDetail!.appointments[0]?.start_utc ? calendarDay(String(leadDetail!.appointments[0].start_utc), typeof leadDetail!.appointments[0].timezone === 'string' ? leadDetail!.appointments[0].timezone : undefined) : undefined} /></LeadFrame>;
   if (/^\/leads\/[0-9a-f-]+\/(?:activity|history)$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="activity" action={action} role={role}><LeadActivityPage detail={leadDetail!} /></LeadFrame>;
   if (/^\/leads\/[0-9a-f-]+$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="overview" action={action} role={role}><LeadOverview detail={leadDetail!} /></LeadFrame>;
   return <Empty title="Page not found" body="Return to the lead pipeline to continue." />;
@@ -1411,7 +1418,8 @@ function BookingCardView({ booking, leadId, booked }: { booking: BookingCard; le
   const clockOf = (value: string) => new Date(value).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
   const range = `${clockOf(booking.start_utc)}${booking.end_utc ? ` – ${clockOf(booking.end_utc)}` : ''} ${zoneAbbrev(zone)}`;
   const minutes = booking.duration_minutes ? ` (${Math.round(booking.duration_minutes)} min)` : '';
-  const bookedWhen = booking.booked_at ? new Date(booking.booked_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: CLINIC_TZ }) : '';
+  // When it was booked, in the same clinic zone as the visit (one zone on the card).
+  const bookedWhen = booking.booked_at ? `${new Date(booking.booked_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone })} ${zoneAbbrev(zone)}` : '';
   const day = calendarDay(booking.start_utc, zone);
   return <div className={`booking-card ${off ? 'is-off' : ''}`}>
     <div className="booking-date" aria-hidden="true"><small>{part({ month: 'short' }).toUpperCase()}</small><strong>{part({ day: 'numeric' })}</strong><span>{part({ weekday: 'short' })}</span></div>

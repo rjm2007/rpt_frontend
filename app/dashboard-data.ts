@@ -29,7 +29,7 @@ export type Lead = {
   owner_user_id?: string | null;
   date_of_birth?: string;
   referred_by?: string;
-  lead_type?: 'Physical Therapy' | 'Wellness';
+  lead_type?: string; // a service (case type) name from the database
   is_test?: boolean;
   number_block?: NumberBlock | null;
   // Only for booked leads: when and how they were booked (board card).
@@ -192,7 +192,9 @@ export type LeadCreateInput = {
   email: string | null;
   date_of_birth: string;
   referred_by: string | null;
-  lead_type: 'Physical Therapy' | 'Wellness';
+  // A service the clinic offers and an active clinic, both from GET clinics (app/clinics.ts); the
+  // backend refuses any other pair with case_not_offered_at_location.
+  lead_type: string;
   location: string;
   contact_consent: true;
 };

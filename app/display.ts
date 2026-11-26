@@ -1,5 +1,7 @@
 import type { ActivityEntry, LeadStage, NumberBlock } from './dashboard-data';
 
+// The practice's calling-hours zone (cadence times, reschedule). Visits are shown in their own
+// clinic's zone from the database (visitWhen / zoneOf with the API's timezone), never this one.
 export const CLINIC_TZ = 'America/Los_Angeles';
 export const CLINIC_TZ_LABEL = 'PT';
 
@@ -224,7 +226,10 @@ export function canMoveOnBoard(stage: LeadStage) {
 const BOOKED_IS_FINAL = /^This lead is booked\. /;
 
 export function clientErrorMessage(value: unknown, fallback = OPERATIONAL_DEFAULTS.action) {
-  const text = String(value ?? '').trim();
+  // A refusal the backend sends as { code, message } (e.g. case_not_offered_at_location on a new
+  // lead) shows its message; String() of the object read "[object Object]".
+  const message = value && typeof value === 'object' ? (value as { message?: unknown }).message : value;
+  const text = message && typeof message === 'object' ? '' : String(message ?? '').trim();
   if (!text) return fallback;
   if (BOOKED_IS_FINAL.test(text)) return text;
   if (!TECHNICAL_DETAIL.test(text)) return text;

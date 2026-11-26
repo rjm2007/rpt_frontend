@@ -68,6 +68,10 @@ test('replaces technical provider failures with client-safe messages', () => {
   assert.equal(clientErrorMessage('Postgres connection timeout', 'The lead could not be saved.'), 'The lead could not be saved.');
   assert.equal(clientErrorMessage('TypeError: Failed to fetch', 'The update could not be completed.'), 'The update could not be completed.');
   assert.equal(clientErrorMessage('Phone number is required.'), 'Phone number is required.');
+  // A { code, message } refusal (new lead at a clinic that does not offer its case) shows its sentence.
+  const sentence = 'Laguna Niguel only offers Physical Therapy - Pelvic. Physical Therapy is offered at Dana Point and Mission Viejo.';
+  assert.equal(clientErrorMessage({ code: 'case_not_offered_at_location', message: sentence }, 'fallback'), sentence);
+  assert.equal(clientErrorMessage({ code: 'x' }, 'fallback'), 'fallback');
   assert.equal(sourceLabel('twilio'), 'Messaging');
   assert.equal(sourceLabel('vapi'), 'Phone');
   assert.equal(sourceLabel('keap'), 'Staff handoff');

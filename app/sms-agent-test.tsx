@@ -8,7 +8,9 @@
 
 import { FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardFetch } from './dashboard-client';
-import { visitWhen } from './display';
+import { clinicZone, defaultClinic, keepService, servicesAt } from './clinics';
+import { timezoneLabel, visitWhen } from './display';
+import { useClinicDirectory } from './use-clinics';
 import styles from './sms-agent-test.module.css';
 import {
   actionLabel, addPatientMessage, answeredTextId, applyReply, awaitingReply, chatPreview, chatRoom, chatTranscript, continueChat, defaultSetup,
@@ -130,6 +132,11 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
   const patchVisit = (next: Partial<BookedVisit>) => setSetup((current) => ({ ...current, booked_visit: { ...current.booked_visit, ...next } }));
   const live = setup.who === 'live';
   const problems = setupProblems(setup, live ? 'now' : clockMode);
+  // Which services each clinic offers comes from the database: the Service list follows the Clinic.
+  const { directory, loaded: clinicsLoaded } = useClinicDirectory();
+  const offered = clinicsLoaded ? new Set(servicesAt(directory, setup.clinic).map((name) => name.toLowerCase())) : null;
+  const serviceChoices = offered ? options.services.filter((choice) => offered.has(choice.value.toLowerCase())) : options.services;
+  const zoneOf = (clinic: string) => timezoneLabel(clinicZone(directory, clinic || setup.clinic || defaultClinic(directory), ''));
   // The choices may arrive after the form opened: fill only what is still blank, keep what was typed.
   useEffect(() => {
     setSetup((current) => ({ // eslint-disable-line react-hooks/set-state-in-effect
@@ -140,6 +147,14 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
       model: current.model || options.defaultModel,
     }));
   }, [options]);
+  // Once the clinics are known, a service the chosen clinic does not offer moves to one it does.
+  useEffect(() => {
+    if (!clinicsLoaded) return;
+    setSetup((current) => { // eslint-disable-line react-hooks/set-state-in-effect
+      const service = keepService(directory, current.clinic, current.service);
+      return service && service !== current.service ? { ...current, service } : current;
+    });
+  }, [clinicsLoaded, directory, setup.clinic]);
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
@@ -160,14 +175,14 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
       : <div className="form-grid">
         <ChoiceField label="Status" value={setup.status} choices={options.statuses} onChange={(status) => patch({ status })} />
         <ChoiceField label="Clinic" value={setup.clinic} choices={options.clinics} onChange={(clinic) => patch({ clinic })} />
-        <ChoiceField label="Service" value={setup.service} choices={options.services} onChange={(service) => patch({ service })} />
+        <ChoiceField label="Service" value={setup.service} choices={serviceChoices} onChange={(service) => patch({ service })} />
         <label>Referral word<input value={setup.referral_word} placeholder="e.g. knee" maxLength={40} onChange={(event) => patch({ referral_word: event.target.value })} /></label>
         <label>First name<input value={setup.first_name} maxLength={40} autoComplete="off" onChange={(event) => patch({ first_name: event.target.value })} /></label>
         <label>Last name<input value={setup.last_name} maxLength={40} autoComplete="off" onChange={(event) => patch({ last_name: event.target.value })} /></label>
         <label>Birthday<input type="date" max={latestBirthday()} value={setup.date_of_birth} onChange={(event) => patch({ date_of_birth: event.target.value })} /></label>
         <label>Open review<select value={setup.open_review} onChange={(event) => patch({ open_review: event.target.value as OpenReview })}>{(['auto', 'none', 'front_desk', 'full'] as const).map((value) => <option key={value} value={value}>{OPEN_REVIEW_LABELS[value]}</option>)}</select></label>
         {visitApplies(setup) && <>
-          <label>Booked visit day and time (clinic, Pacific)<input type="datetime-local" value={setup.booked_visit.at} onChange={(event) => patchVisit({ at: event.target.value })} /></label>
+          <label>Booked visit day and time (clinic time{zoneOf(setup.booked_visit.clinic) !== 'Not recorded' ? `, ${zoneOf(setup.booked_visit.clinic)}` : ''})<input type="datetime-local" value={setup.booked_visit.at} onChange={(event) => patchVisit({ at: event.target.value })} /></label>
           <label>Booked visit therapist<input value={setup.booked_visit.therapist} placeholder="e.g. Alan" maxLength={60} autoComplete="off" onChange={(event) => patchVisit({ therapist: event.target.value })} /></label>
           <ChoiceField label="Booked visit clinic" value={setup.booked_visit.clinic} choices={options.clinics} allowBlank onChange={(clinic) => patchVisit({ clinic })} />
         </>}
@@ -176,7 +191,7 @@ function SetupForm({ initial, options, onStart, onCancel }: { initial: Setup; op
       <label>Front desk<select value={setup.front_desk} onChange={(event) => patch({ front_desk: event.target.value as Setup['front_desk'] })}>{(['auto', 'open', 'closed'] as const).map((value) => <option key={value} value={value}>{FRONT_DESK_LABELS[value]}</option>)}</select></label>
       <ChoiceField label="Model" value={setup.model} choices={options.models} onChange={(model) => patch({ model })} />
       <label>Clock<select value={clockMode} onChange={(event) => setClockMode(event.target.value as 'now' | 'chosen')}><option value="now">Now</option><option value="chosen">A chosen day and time</option></select></label>
-      {clockMode === 'chosen' && <label>Day and time (clinic, Pacific)<input type="datetime-local" value={setup.clock ?? ''} onChange={(event) => patch({ clock: event.target.value || null })} /></label>}
+      {clockMode === 'chosen' && <label>Day and time (clinic time{zoneOf(setup.clinic) !== 'Not recorded' ? `, ${zoneOf(setup.clinic)}` : ''})<input type="datetime-local" value={setup.clock ?? ''} onChange={(event) => patch({ clock: event.target.value || null })} /></label>}
     </div>}
     {tried && problems.length > 0 && <ul className={styles.problems} role="alert">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
     <div className={styles.setupButtons}>

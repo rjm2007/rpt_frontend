@@ -13,7 +13,7 @@ import { AssistantDock, AssistantPage, ThemeToggle, setLeadDragData } from './as
 import { SmsAgentTestPage } from './sms-agent-test';
 import { clinicNames, findClinic } from './clinics';
 import { useClinicDirectory } from './use-clinics';
-import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev } from './display';
+import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev, dateTimeLabel, syncTone } from './display';
 import type { StaffUser } from './session';
 import { dashboardFetch } from './dashboard-client';
 import { startPoll } from './poll';
@@ -970,7 +970,7 @@ function KeapSyncPanel() {
   }, []);
   if (failed) return <Panel title="Keap contacts"><p className="muted">The Keap status could not be loaded right now.</p></Panel>;
   if (!status) return <Panel title="Keap contacts"><p className="muted">Loading Keap status…</p></Panel>;
-  const tone = status.overall === 'problem' ? 'danger' : status.overall === 'attention' ? 'warning' : status.overall === 'ok' ? 'success' : 'info';
+  const tone = syncTone(status.overall);
   return <Panel title="Keap contacts">
     <Alert tone={tone}>{status.headline}</Alert>
     <div className="metric-grid">
@@ -985,6 +985,53 @@ function KeapSyncPanel() {
   </Panel>;
 }
 
+type StrideSync = {
+  overall: 'ok' | 'attention' | 'problem' | 'not_started';
+  headline: string;
+  last_file_received_at: string | null;
+  last_loaded_at: string | null;
+  alerts: { level: string; title: string; detail: string }[];
+  today: { files_received: number; new_patients: number; updated_patients: number; new_appointments: number;
+    cancelled_appointments: number; rows_skipped: number };
+  recent_files: { kind: string; file_name: string; received_at: string; loaded_at: string | null; status: string;
+    rows: number | null; changes: number | null; rows_skipped: number | null; note: string }[];
+};
+
+// Read-only (2026-12-02): how Stride's SFTP files are loading, set-aside (rejected) files and
+// warnings included. Before this, staff saw only "Last Stride import" on the calendar.
+function StrideSyncPanel() {
+  const [status, setStatus] = useState<StrideSync | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    dashboardFetch('/api/dashboard/stride-sync', { signal: controller.signal })
+      .then((response) => (response.ok ? (response.json() as Promise<StrideSync>) : Promise.reject(new Error('stride status unavailable'))))
+      .then((body) => setStatus(body))
+      .catch((error) => { if (error?.name !== 'AbortError') setFailed(true); });
+    return () => controller.abort();
+  }, []);
+  if (failed) return <Panel title="Stride files"><p className="muted">The Stride import status could not be loaded right now.</p></Panel>;
+  if (!status) return <Panel title="Stride files"><p className="muted">Loading Stride import status…</p></Panel>;
+  const when = (iso: string | null) => (iso ? `${dateTimeLabel(iso, CLINIC_TZ)} ${CLINIC_TZ_LABEL}` : '—');
+  return <Panel title="Stride files">
+    <Alert tone={syncTone(status.overall)}>{status.headline}</Alert>
+    <div className="metric-grid">
+      <Stat label="Files today" value={String(status.today.files_received)} />
+      <Stat label="New patients today" value={String(status.today.new_patients)} />
+      <Stat label="New visits today" value={String(status.today.new_appointments)} />
+      <Stat label="Rows skipped today" value={String(status.today.rows_skipped)} />
+    </div>
+    <p className="muted">Last file received {when(status.last_file_received_at)} · last loaded {when(status.last_loaded_at)}.</p>
+    {status.alerts.map((alert, index) => <Alert key={`${alert.title}-${index}`} tone={alert.level === 'problem' ? 'danger' : alert.level === 'warning' ? 'warning' : 'info'}><strong>{alert.title}</strong> {alert.detail}</Alert>)}
+    {status.recent_files.length > 0 && <DataTable heads={['File', 'Received', 'Status', 'Rows', 'Changes', 'Skipped', 'Note']}>
+      {status.recent_files.slice(0, 10).map((file) => <tr key={`${file.file_name}-${file.received_at}`}>
+        <td>{file.kind}</td><td>{when(file.received_at)}</td><td>{file.status}</td>
+        <td>{file.rows ?? '—'}</td><td>{file.changes ?? '—'}</td><td>{file.rows_skipped ?? '—'}</td><td>{file.note || ''}</td>
+      </tr>)}
+    </DataTable>}
+  </Panel>;
+}
+
 function AdministrationPage({ snapshot, action }: { snapshot: Snapshot; action: DashboardAction }) {
   const cards = [
     ['/administration/cadence','CD','Global Cadence Studio','Edit the outreach sequence for future execution.'],
@@ -994,7 +1041,7 @@ function AdministrationPage({ snapshot, action }: { snapshot: Snapshot; action: 
     ['/review','RV','Review & Reconciliation','Resolve uncertain outreach results before trying again.'],
     ['/analytics','AU','Audit & Reporting','Monitor activity, delivery, and operational results.'],
   ];
-  return <><PageTitle title="Administration" subtitle="Manage organization-wide outreach settings." /><div className="admin-grid">{cards.map(([href,icon,title,body]) => <Link className="admin-card" href={href} key={href}><b>{icon}</b><div><h2>{title}</h2><p>{body}</p></div><span>→</span></Link>)}</div><Alert>Configuration changes are authenticated and recorded in the audit log. DNC rules cannot be bypassed.</Alert><div className="metric-grid"><Stat label="Cadence steps" value={String(snapshot.cadence.length)} /><Stat label="SMS templates" value={String(snapshot.templates.length)} trend="reusable and cadence messages" /><Stat label="Review queue" value={String(snapshot.system.review_queue ?? 0)} /><Stat label="Pending updates" value={String(snapshot.system.provider_queue ?? 0)} /></div><KeapSyncPanel /><BlockedNumbersPanel action={action} /></>;
+  return <><PageTitle title="Administration" subtitle="Manage organization-wide outreach settings." /><div className="admin-grid">{cards.map(([href,icon,title,body]) => <Link className="admin-card" href={href} key={href}><b>{icon}</b><div><h2>{title}</h2><p>{body}</p></div><span>→</span></Link>)}</div><Alert>Configuration changes are authenticated and recorded in the audit log. DNC rules cannot be bypassed.</Alert><div className="metric-grid"><Stat label="Cadence steps" value={String(snapshot.cadence.length)} /><Stat label="SMS templates" value={String(snapshot.templates.length)} trend="reusable and cadence messages" /><Stat label="Review queue" value={String(snapshot.system.review_queue ?? 0)} /><Stat label="Pending updates" value={String(snapshot.system.provider_queue ?? 0)} /></div><StrideSyncPanel /><KeapSyncPanel /><BlockedNumbersPanel action={action} /></>;
 }
 
 type BlockedNumber = {

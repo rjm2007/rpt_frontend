@@ -13,7 +13,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { SelectMenu } from "./dashboard-controls";
 import { dashboardFetch } from "./dashboard-client";
-import { clientErrorMessage, CLINIC_TZ, timezoneLabel, zoneAbbrev } from "./display";
+import { clientErrorMessage, CLINIC_TZ, dateTimeLabel, timezoneLabel, zoneAbbrev } from "./display";
 import type { Lead, Snapshot } from "./dashboard-data";
 import {
   Appointment,
@@ -1587,7 +1587,7 @@ export function AppointmentsPage({
         <span>Appointments from Stride · Linked to Google Sheets leads</span>
         <span>
           {data?.last_import_at
-            ? `Last Stride import ${clock(data.last_import_at, timezone)} ${calendarZoneLabel(timezone)}`
+            ? `Last Stride import ${dateTimeLabel(data.last_import_at, timezone)} ${calendarZoneLabel(timezone)}`
             : "No Stride import recorded"}
           {loading && data ? " · Refreshing…" : ""}
         </span>

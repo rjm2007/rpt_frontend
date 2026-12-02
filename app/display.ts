@@ -67,6 +67,19 @@ export function timezoneLabel(value: unknown) {
   return US_ZONES[raw] ?? raw.replace(/[\/_-]+/g, ' ').replace(/\s+/g, ' ');
 }
 
+// "Nov 25, 2:25 PM": when something happened, with its date (owner, 2026-12-02: the calendar's
+// "Last Stride import" showed only a time, so a days-old import looked current).
+export function dateTimeLabel(iso: string, timeZone: string) {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return 'unknown time';
+  return at.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone });
+}
+
+// Overall state of a sync (Stride import, Keap) as an alert tone.
+export function syncTone(overall: string): 'danger' | 'warning' | 'success' | 'info' {
+  return overall === 'problem' ? 'danger' : overall === 'attention' ? 'warning' : overall === 'ok' ? 'success' : 'info';
+}
+
 // A zone's short name for a time: "PT", "ET"; else what the browser calls it ("GMT+1").
 export function zoneAbbrev(value: unknown) {
   const raw = String(value ?? '').trim() || CLINIC_TZ;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activityDescription, activityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicWallTimeToIso, defaultAfterUnblock, displayEnum, numberBlockMessage, UNBLOCK_RESULT, operationalMessage, sourceLabel, statusTone, leadActivity, activitySource, timezoneLabel, formatPhone, leadSourceLabel, birthDateLabel, activityTitle, visitWhen, zoneAbbrev } from './display.ts';
+import { activityDescription, activityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicWallTimeToIso, defaultAfterUnblock, displayEnum, numberBlockMessage, UNBLOCK_RESULT, operationalMessage, sourceLabel, statusTone, leadActivity, activitySource, timezoneLabel, formatPhone, leadSourceLabel, birthDateLabel, activityTitle, visitWhen, zoneAbbrev, dateTimeLabel, syncTone } from './display.ts';
 import type { ActivityEntry } from './dashboard-data';
 
 test('activity shows every entry, staff and automated, and search narrows it', () => {
@@ -171,4 +171,17 @@ test('a visit shows in its clinic zone, the time the patient was told', () => {
   assert.equal(visitWhen('not a date'), '—');
   assert.equal(zoneAbbrev('America/Chicago'), 'CT');
   assert.equal(zoneAbbrev(null), 'PT');
+});
+
+test('the last Stride import shows its date, not only a time', () => {
+  assert.equal(dateTimeLabel('2026-11-25T22:25:00Z', 'America/Los_Angeles'), 'Nov 25, 2:25 PM');
+  assert.equal(dateTimeLabel('2026-12-02T05:10:00Z', 'America/Los_Angeles'), 'Dec 1, 9:10 PM');
+  assert.equal(dateTimeLabel('not a date', 'America/Los_Angeles'), 'unknown time');
+});
+
+test('a sync state reads as one alert tone', () => {
+  assert.equal(syncTone('problem'), 'danger');
+  assert.equal(syncTone('attention'), 'warning');
+  assert.equal(syncTone('ok'), 'success');
+  assert.equal(syncTone('not_started'), 'info');
 });

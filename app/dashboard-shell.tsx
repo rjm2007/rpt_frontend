@@ -7,7 +7,7 @@ import { BOOKING_TAGS, STATUS_BUCKETS, appointmentSummary, bookedByLabel, calend
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cadenceActionDescription, cadenceCallNames, cadenceStepName, cadenceRunSummary, isCadenceStep, reorderCadenceSteps, splitCadenceRuns, type CadenceEvent } from './cadence';
-import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot, Lead, LeadBoardPage, LeadDetail, LeadListPage, LeadStage, NumberBlock, Snapshot, StaffMember, StridePatientView } from './dashboard-data';
+import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot, filterSnapshot, Lead, LeadBoardPage, LeadDetail, LeadListPage, LeadStage, NumberBlock, Snapshot, StaffMember, StridePatientView } from './dashboard-data';
 import { activeFilterCount, ALL_OWNERS, BOARD_BATCH, createdByDay, LIST_BATCH, LIST_STATE_KEY, leadBoardUrl, leadListUrl, listSubtitle, NO_FILTERS, PAGE_SIZES, pageCount, pageRows, readListState, refreshPlan, replaceColumns, shouldLoadMore, SOURCE_LABELS, type LeadFilters, type LeadSource, type ListState } from './lead-list';
 import { AssistantDock, AssistantPage, ThemeToggle, setLeadDragData } from './assistant';
 import { SmsAgentTestPage } from './sms-agent-test';
@@ -171,7 +171,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
-  const [selectedLocation, setSelectedLocationState] = useState('All Locations');
+  const [locationChoice, setSelectedLocationState] = useState('All Locations');
   const [globalQuery, setGlobalQuery] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const leadId = pathname.match(/^\/leads\/([0-9a-f-]+)/i)?.[1];
@@ -224,7 +224,15 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
 
   // The clinics come from the database (owner, 2026-11-26), never from this file.
   const { directory: clinics, loaded: clinicsLoaded } = useClinicDirectory();
+  // Analytics also includes historical offices and unassigned leads. Only active
+  // clinics are valid filters on pages that query the clinic directory.
   const locations = clinicNames(clinics);
+  if (pathname === '/analytics') {
+    for (const office of Object.keys(snapshot.metrics_by_location ?? {})) {
+      if (!locations.includes(office)) locations.push(office);
+    }
+  }
+  const selectedLocation = locations.includes(locationChoice) ? locationChoice : 'All Locations';
   // The clinic picker is remembered like the theme, so a reload or a lead opened in a new tab keeps it.
   // Restored once the clinics are known: a clinic since closed in the database falls back to All Locations.
   useEffect(() => {
@@ -864,11 +872,12 @@ function leadMovementSeries(snapshot: Snapshot) {
   const days = 14;
   const buckets = new Map<string, number>();
   const labels: string[] = [];
-  const today = new Date();
+  // Do calendar arithmetic on the practice date, independent of browser time and DST.
+  const today = new Date(snapshot.clinic_today ?? clinicDateKey(new Date()));
   for (let offset = days - 1; offset >= 0; offset -= 1) {
     const day = new Date(today);
-    day.setDate(today.getDate() - offset);
-    const key = clinicDateKey(day);
+    day.setUTCDate(today.getUTCDate() - offset);
+    const key = day.toISOString().slice(0, 10);
     labels.push(key);
     buckets.set(key, 0);
   }
@@ -877,7 +886,7 @@ function leadMovementSeries(snapshot: Snapshot) {
     if (buckets.has(key)) buckets.set(key, count);
   }
   const points = labels.map((key) => ({
-    label: new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: CLINIC_TZ }),
+    label: new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
     value: buckets.get(key) ?? 0,
   }));
   return { points, max: Math.max(...points.map((point) => point.value), 0) };
@@ -890,11 +899,44 @@ function AnalyticsPage({ snapshot, loading }: { snapshot: Snapshot; loading: boo
   const m = snapshot.metrics;
   const pct = (value: number | null | undefined) => (value === null || value === undefined ? '—' : `${value}%`);
   const num = (value: number | null | undefined) => (value === null || value === undefined ? '—' : value.toLocaleString());
+  const elapsed = (value: number | null | undefined, unit: 'min' | 'days') => {
+    if (value == null) return '—';
+    const amount = value > 0 && value < 0.01 ? '<0.01' : value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    return `${amount} ${unit === 'days' && amount === '1' ? 'day' : unit}`;
+  };
+  const reviewCount = m?.review_queue ?? snapshot.counts.attention;
+  const reasons = m?.closed_by_reason;
   const movement = leadMovementSeries(snapshot);
   if (loading && !snapshot.leads.length) return <div aria-busy="true" aria-label="Loading analytics"><PageTitle title="Analytics" subtitle="Loading pipeline movement and outreach outcomes…" /><SkeletonTiles /><div className="two-col"><Panel title="Leads created · last 14 days"><SkeletonRows rows={4} /></Panel><Panel title="Cadence outcomes"><SkeletonRows rows={4} /></Panel></div><Panel title="Operational indicators"><SkeletonRows rows={3} /></Panel></div>;
-  return <><PageTitle title="Analytics" subtitle="A concise view of pipeline movement and outreach outcomes." tools={<button className="primary" type="button" onClick={() => exportLeadReport(snapshot)}>Export report</button>} /><StatusTiles counts={snapshot.counts} />
-    <div className="two-col"><Panel title="Leads created · last 14 days">{movement.max === 0 ? <Empty title="No leads yet" body="Leads created in the last fourteen days will appear here." /> : <><div className="bar-chart" role="img" aria-label={`Leads created by day. Maximum ${movement.max}.`}>{movement.points.map((point)=><span className="bar" key={point.label} style={{height:`${Math.round(point.value / movement.max * 100)}%`}}><span className="sr-only">{point.label}: {point.value}</span></span>)}</div><div className="axis"><span>{movement.points[0]?.label}</span><span>{movement.points[movement.points.length-1]?.label}</span></div></>}</Panel><Panel title="Cadence outcomes"><Metric label="Calls reaching a person" value={pct(m?.calls_reached_rate)} width={`${m?.calls_reached_rate ?? 0}%`} /><Metric label="SMS confirmed delivered" value={pct(m?.messages_delivery_rate)} width={`${m?.messages_delivery_rate ?? 0}%`} /><Metric label="Booked" value={pct(m?.booked_rate)} width={`${m?.booked_rate ?? 0}%`} /><Metric label="Needs review" value={pct(m?.review_rate)} detail={`${snapshot.counts.attention} leads`} width={`${m?.review_rate ?? 0}%`} tone="amber" /></Panel></div>
-    <Panel title="Operational indicators"><div className="metric-grid"><Stat label="Total leads" value={String(total)} trend={`${snapshot.counts.closed} closed`} /><Stat label="SMS sent" value={num(m?.messages_sent)} trend={`${num(m?.messages_delivered)} confirmed delivered`} /><Stat label="SMS awaiting confirmation" value={num(m?.messages_pending)} trend={m?.messages_failed ? `${m.messages_failed} failed` : "none failed"} tone={m?.messages_failed ? 'bad' : undefined} /><Stat label="Calls completed" value={num(m?.calls_completed)} trend={pct(m?.calls_completion_rate)} /><Stat label="Review rate" value={pct(m?.review_rate)} trend={`${snapshot.counts.attention} of ${total}`} /></div></Panel><AppointmentAnalytics location={snapshot.calendar_location ?? 'All Locations'} /></>;
+  return <><PageTitle title="Analytics" subtitle="A concise view of pipeline movement and outreach outcomes." tools={<button className="primary" type="button" onClick={() => exportLeadReport(snapshot)}>Export report</button>} />
+    <StatusTiles counts={snapshot.counts} />
+    <div className="metric-grid">
+      <Stat label="Leads created today" value={num(m?.leads_created_today)} />
+      <Stat label="Median time to first contact" value={elapsed(m?.median_minutes_to_first_contact, 'min')} trend="From lead creation to the first outbound text or call" />
+      <Stat label="Median time to booking" value={elapsed(m?.median_days_to_booked, 'days')} trend="From lead creation to the first booking" />
+      <Stat label="Voice minutes" value={num(m?.voice_minutes)} trend={`${num(m?.calls_logged)} ${m?.calls_logged === 1 ? 'call' : 'calls'} logged`} />
+    </div>
+    <div className="two-col"><Panel title="Leads created · last 14 days">{movement.max === 0 ? <Empty title="No leads yet" body="Leads created in the last fourteen days will appear here." /> : <><div className="bar-chart" role="img" aria-label={`Leads created by day. Maximum ${movement.max}.`}>{movement.points.map((point)=><span className="bar" key={point.label} style={{height:`${Math.round(point.value / movement.max * 100)}%`}}><span className="sr-only">{point.label}: {point.value}</span></span>)}</div><div className="axis"><span>{movement.points[0]?.label}</span><span>{movement.points[movement.points.length-1]?.label}</span></div></>}</Panel><Panel title="Cadence outcomes"><Metric label="Calls reaching a person" value={pct(m?.calls_reached_rate)} width={`${m?.calls_reached_rate ?? 0}%`} /><Metric label="SMS confirmed delivered" value={pct(m?.messages_delivery_rate)} width={`${m?.messages_delivery_rate ?? 0}%`} /><Metric label="Booked" value={pct(m?.booked_rate)} width={`${m?.booked_rate ?? 0}%`} /><Metric label="Needs review" value={pct(m?.review_rate)} detail={`${reviewCount} ${reviewCount === 1 ? 'lead' : 'leads'}`} width={`${m?.review_rate ?? 0}%`} tone="amber" /></Panel></div>
+    <Panel title="Operational indicators">
+      <div className="metric-grid">
+        <Stat label="Total leads" value={num(total)} trend={`${num(snapshot.counts.closed)} closed`} />
+        <Stat label="SMS sent" value={num(m?.messages_sent)} trend={`${num(m?.messages_delivered)} confirmed delivered`} />
+        <Stat label="SMS awaiting confirmation" value={num(m?.messages_pending)} trend={`${num(m?.messages_failed)} failed`} tone={m?.messages_failed ? 'bad' : undefined} />
+        <Stat label="Calls completed" value={num(m?.calls_completed)} trend={m?.calls_attempted ? `${pct(m.calls_completion_rate)} of ${num(m.calls_attempted)} ${m.calls_attempted === 1 ? 'attempt' : 'attempts'}` : 'No attempts'} />
+        <Stat label="Review rate" value={pct(m?.review_rate)} trend={`${num(reviewCount)} of ${num(total)}`} />
+      </div>
+    </Panel>
+    <Panel title="Closed leads by reason">
+      <div className="metric-grid">
+        <Stat label="No response" value={num(reasons?.no_response)} />
+        <Stat label="Declined" value={num(reasons?.declined)} />
+        <Stat label="Insurance" value={num(reasons?.insurance)} />
+        <Stat label="Went elsewhere" value={num(reasons?.went_elsewhere)} />
+        <Stat label="Other" value={num(reasons?.other)} />
+      </div>
+    </Panel>
+    <AppointmentAnalytics location={snapshot.calendar_location ?? 'All Locations'} />
+  </>;
 }
 
 // Appointments by month, location, practitioner, case and tag. Reads the same calendar
@@ -1911,19 +1953,3 @@ function exportLeadReport(snapshot: Snapshot) {
   link.click();
   URL.revokeObjectURL(url);
 }
-
-function filterSnapshot(snapshot: Snapshot, location: string): Snapshot {
-  if (location === 'All Locations') return { ...snapshot, calendar_location: location };
-  const leads = snapshot.leads.filter((lead) => lead.location === location);
-  // Real per-clinic totals from the backend; the loaded leads are only the newest ones.
-  const counts = { new: 0, cadence: 0, attention: 0, booked: 0, closed: 0, ...snapshot.counts_by_location?.[location] } satisfies Record<LeadStage, number>;
-  return {
-    ...snapshot,
-    calendar_location: location,
-    leads,
-    counts,
-    appointments: snapshot.appointments.filter((appointment) => String(appointment.location ?? '') === location),
-    system: { ...snapshot.system, review_queue: counts.attention },
-  };
-}
-

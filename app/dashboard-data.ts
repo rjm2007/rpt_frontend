@@ -206,6 +206,8 @@ export type Metrics = {
   messages_failed: number;
   messages_pending: number;
   messages_delivery_rate: number | null;
+  calls_attempted: number;
+  calls_reached: number;
   calls_completed: number;
   calls_completion_rate: number | null;
   calls_reached_rate: number | null;
@@ -215,8 +217,13 @@ export type Metrics = {
   calls_logged: number;
   stride_appointments: number;
   keap_handoffs: number;
+  review_queue: number;
   review_rate: number | null;
   booked_rate: number | null;
+  leads_created_today: number;
+  median_minutes_to_first_contact: number | null;
+  median_days_to_booked: number | null;
+  closed_by_reason: Record<'no_response' | 'declined' | 'insurance' | 'went_elsewhere' | 'other', number>;
 };
 
 export type Snapshot = {
@@ -234,7 +241,9 @@ export type Snapshot = {
   templates: Array<Record<string, unknown>>;
   providers: Array<Record<string, unknown>>;
   system: Record<string, number>;
+  clinic_today?: string;
   metrics?: Metrics;
+  metrics_by_location?: Record<string, Metrics>;
   generated_at?: string;
 };
 
@@ -278,3 +287,33 @@ export const emptySnapshot: Snapshot = {
   providers: [],
   system: { provider_queue: 0, handoff_queue: 0, unknown_events: 0, review_queue: 0 },
 };
+
+export const emptyMetrics: Metrics = {
+  total_leads: 0,
+  messages_sent: 0, messages_delivered: 0, messages_failed: 0, messages_pending: 0,
+  messages_delivery_rate: null,
+  calls_attempted: 0, calls_completed: 0, calls_reached: 0,
+  calls_completion_rate: null, calls_reached_rate: null,
+  voice_minutes: 0, voice_seconds: 0, voice_cost: 0, calls_logged: 0,
+  stride_appointments: 0, keap_handoffs: 0,
+  review_queue: 0, review_rate: null, booked_rate: null,
+  leads_created_today: 0, median_minutes_to_first_contact: null, median_days_to_booked: null,
+  closed_by_reason: { no_response: 0, declined: 0, insurance: 0, went_elsewhere: 0, other: 0 },
+};
+
+export function filterSnapshot(snapshot: Snapshot, location: string): Snapshot {
+  if (location === 'All Locations') return { ...snapshot, calendar_location: location };
+  // Both totals cover every lead. The loaded cards are only a sample.
+  const counts = snapshot.counts_by_location?.[location] ?? emptySnapshot.counts;
+  const metrics = snapshot.metrics_by_location?.[location] ?? emptyMetrics;
+  const matches = (item: { location?: string | null }) => (item.location?.trim() || 'No location') === location;
+  return {
+    ...snapshot,
+    calendar_location: location,
+    leads: snapshot.leads.filter(matches),
+    counts,
+    metrics,
+    appointments: snapshot.appointments.filter(matches),
+    system: { ...snapshot.system, review_queue: metrics.review_queue },
+  };
+}

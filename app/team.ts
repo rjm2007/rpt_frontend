@@ -16,8 +16,9 @@ export type Person = {
   last_login_at: string | null;
   is_you: boolean;
 };
-export type Service = Office & { is_active: boolean };
-export type Team = { people: Person[]; offices: Office[]; services: Service[] };
+/** An office or service. A closed one is listed only while somebody still holds it. */
+export type Place = Office & { is_active: boolean };
+export type Team = { people: Person[]; offices: Place[]; services: Place[] };
 
 export type Draft = Pick<Person, 'name' | 'role' | 'all_offices' | 'office_ids' | 'all_services' | 'service_ids'> & { email: string };
 
@@ -71,9 +72,14 @@ export function namesOf(all: boolean, ids: number[], items: Office[], allLabel: 
   return all ? allLabel : items.filter((item) => ids.includes(item.id)).map((item) => item.name).join(', ') || 'None';
 }
 
-/** The services to tick for this person: the ones in use, plus switched-off ones they still hold. */
-export function serviceChoices(services: Service[], held: number[]): Service[] {
-  return services.filter((service) => service.is_active || held.includes(service.id));
+/** What to tick for this person: everything in use, plus closed ones they still hold (keep or untick, never add). */
+export function choicesFor(items: Place[], held: number[]): Place[] {
+  return items.filter((item) => item.is_active || held.includes(item.id));
+}
+
+/** Closed ones say so in their name: they give access to nothing. */
+export function marked(items: Place[], closedWord: string): Place[] {
+  return items.map((item) => (item.is_active ? item : { ...item, name: `${item.name} (${closedWord})` }));
 }
 
 export function toggled(ids: number[], id: number, on: boolean): number[] {

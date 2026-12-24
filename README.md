@@ -142,6 +142,7 @@ npm run test:cadence
 npm run test:auth
 npm run test:dashboard
 npm run test:team
+npm run test:routes
 npm run build
 npm run build:vercel
 npm audit

@@ -5,7 +5,7 @@ import { ModalShell, SelectMenu } from './dashboard-controls';
 import { AppointmentsPage, BookingTagChip, cachedCalendar, loadCalendar } from './appointments-page';
 import { BOOKING_TAGS, STATUS_BUCKETS, appointmentSummary, bookedByLabel, calendarDay, callMoment, filterAppointments, stateLabel, statusBucket, type Appointment, type CalendarData } from './appointment-data';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cadenceActionDescription, cadenceCallNames, cadenceStepName, cadenceRunSummary, isCadenceStep, reorderCadenceSteps, splitCadenceRuns, type CadenceEvent } from './cadence';
 import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot, filterSnapshot, Lead, LeadBoardPage, LeadDetail, LeadListPage, LeadStage, NumberBlock, Snapshot, StridePatientView } from './dashboard-data';
 import { activeFilterCount, ALL_OWNERS, BOARD_BATCH, createdByDay, LIST_BATCH, LIST_STATE_KEY, leadBoardUrl, leadListUrl, listSubtitle, NO_FILTERS, PAGE_SIZES, pageCount, pageRows, readListState, refreshPlan, replaceColumns, shouldLoadMore, SOURCE_LABELS, type LeadFilters, type LeadSource, type ListState } from './lead-list';
@@ -14,7 +14,7 @@ import { SmsAgentTestPage } from './sms-agent-test';
 import { clinicNames, findClinic } from './clinics';
 import { useClinicDirectory } from './use-clinics';
 import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev, dateTimeLabel, syncTone } from './display';
-import { accessKey, dropSharedStorage, locationOptions, ROLE_LABELS, userKey, type Viewer } from './viewer';
+import { accessKey, dropOldAccess, dropSharedStorage, forgetAccess, locationOptions, ROLE_LABELS, userKey, type Viewer } from './viewer';
 import { TeamPage } from './team-page';
 import { dashboardFetch } from './dashboard-client';
 import { startPoll } from './poll';
@@ -161,6 +161,11 @@ function NavIcon({ name }: { name: string }) {
 // What the person of this tab could see when its data was loaded.
 let tabAccess = '';
 
+function restartWithNewAccess(userId: string) {
+  try { forgetAccess(window.localStorage, userId); } catch { /* storage blocked: nothing kept */ }
+  window.location.reload();
+}
+
 export function DashboardShell({ user }: { user: Viewer }) {
   const pathname = usePathname();
   const search = useSearchParams();
@@ -229,12 +234,16 @@ export function DashboardShell({ user }: { user: Viewer }) {
   // Pages opened after an access change get the new person from the server while this tab still holds
   // calendars and lists of the old offices in memory: start again.
   useEffect(() => {
-    if (tabAccess && tabAccess !== access) window.location.reload();
+    if (tabAccess && tabAccess !== access) restartWithNewAccess(user.user_id);
     tabAccess = access;
-  }, [access]);
-  useEffect(() => {
-    try { dropSharedStorage(window.localStorage, window.sessionStorage); } catch { /* storage blocked: nothing kept */ }
-  }, []);
+  }, [access, user.user_id]);
+  // A layout effect runs before the chat pages read their stored chats.
+  useLayoutEffect(() => {
+    try {
+      dropSharedStorage(window.localStorage, window.sessionStorage);
+      dropOldAccess(window.localStorage, window.sessionStorage, user);
+    } catch { /* storage blocked: nothing kept */ }
+  }, [user]);
   // The clinics come from the database (owner, 2026-11-26), never from this file.
   const { directory: clinics, loaded: clinicsLoaded } = useClinicDirectory();
   // Analytics also includes historical offices and unassigned leads. Only active
@@ -273,7 +282,7 @@ export function DashboardShell({ user }: { user: Viewer }) {
         .then((data) => {
           // An admin changed what this person may see: start again, so nothing of an office they
           // lost stays on the screen.
-          if (data.viewer && accessKey(data.viewer) !== access) { window.location.reload(); return; }
+          if (data.viewer && accessKey(data.viewer) !== access) { restartWithNewAccess(user.user_id); return; }
           const body = JSON.stringify({ ...data, generated_at: null });
           if (body !== last) { last = body; setSnapshot(data); }
           setSnapshotLoaded(true); setConnection('live');
@@ -284,7 +293,7 @@ export function DashboardShell({ user }: { user: Viewer }) {
     const stopPoll = startPoll(refresh, slowSnapshot ? 60000 : 20000);
     window.addEventListener(REFRESH_SNAPSHOT, refresh);
     return () => { controller.abort(); stopPoll(); window.removeEventListener(REFRESH_SNAPSHOT, refresh); };
-  }, [reloadKey, slowSnapshot, access]);
+  }, [reloadKey, slowSnapshot, access, user.user_id]);
 
   useEffect(() => {
     if (!leadId) return;
@@ -479,7 +488,7 @@ function renderPage(path: string, view: string | null, query: string | null, sta
   if (path === '/analytics') return <AnalyticsPage snapshot={snapshot} loading={loading} />;
   // Before the admin gate: the backend lets any signed-in staff member use the sandbox (docs/SMS_AGENT.md).
   if (path === SMS_AGENT_TEST_PATH) return <SmsAgentTestPage userId={userId} />;
-  if (path.startsWith('/administration') && role !== 'super_admin') return <Empty title="Administrator access required" body="Team members can manage every lead, while organization-wide settings stay protected." />;
+  if (path.startsWith('/administration') && role !== 'super_admin') return <Empty title="Administrator access required" body="Team members work with the leads of their own offices and services. Only an admin can change organization-wide settings." />;
   if (path === '/administration') return <AdministrationPage snapshot={snapshot} action={action} />;
   if (path === '/administration/team') return <TeamPage action={action} />;
   if (path === '/administration/cadence') return <GlobalCadencePage snapshot={snapshot} action={action} loading={loading} />;

@@ -37,7 +37,25 @@ export function userKey(key: string, userId: string): string {
 // Written before staff logins, shared by everyone on the computer, and may name patients.
 const SHARED_KEYS = ['rpt-location', 'rpt-assistant-chats', 'rpt-sms-agent-test-chats-v1'];
 type KeyStore = Pick<Storage, 'removeItem'>;
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export function dropSharedStorage(local: KeyStore, session: KeyStore) {
   for (const key of SHARED_KEYS) local.removeItem(key);
   session.removeItem('rpt-leads-list');
+}
+
+/** On every page load, before anything reads storage: chats kept under other offices, services or another
+ *  role may name patients this person no longer sees, so they go, also after a change made while away. */
+export function dropOldAccess(local: Store, session: KeyStore, viewer: Viewer) {
+  const key = userKey('rpt-access', viewer.user_id);
+  if (local.getItem(key) === accessKey(viewer)) return;
+  local.removeItem(userKey('rpt-assistant-chats', viewer.user_id));
+  local.removeItem(userKey('rpt-sms-agent-test-chats-v1', viewer.user_id));
+  session.removeItem(userKey('rpt-leads-list', viewer.user_id));
+  local.setItem(key, accessKey(viewer));
+}
+
+/** Before a page that still holds the old access reloads: it may have saved a chat after another tab
+ *  cleaned up, so the next load cleans again. */
+export function forgetAccess(local: KeyStore, userId: string) {
+  local.removeItem(userKey('rpt-access', userId));
 }

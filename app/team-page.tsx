@@ -7,7 +7,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { dashboardFetch } from './dashboard-client';
 import { ModalShell, SelectMenu } from './dashboard-controls';
 import { CLINIC_TZ, CLINIC_TZ_LABEL, dateTimeLabel } from './display';
-import { changeBody, createBody, draftOf, draftProblem, namesOf, serviceChoices, signInStatus, toggled, type Draft, type Person, type Team } from './team';
+import { changeBody, choicesFor, createBody, draftOf, draftProblem, marked, namesOf, signInStatus, toggled, type Draft, type Person, type Team } from './team';
 import { ROLE_LABELS, type Office, type Viewer } from './viewer';
 
 type Action = (path: string, method: string, body?: unknown, successMessage?: string, onError?: (message: string) => void) => Promise<Record<string, unknown> | null>;
@@ -21,7 +21,7 @@ export function TeamPage({ action }: { action: Action }) {
     const controller = new AbortController();
     dashboardFetch('/api/dashboard/team', { signal: controller.signal })
       .then((response) => (response.ok ? (response.json() as Promise<Team>) : Promise.reject(new Error('team unavailable'))))
-      .then((body) => { setTeam(body); setFailed(false); })
+      .then((body) => { setTeam({ ...body, offices: marked(body.offices, 'closed'), services: marked(body.services, 'switched off') }); setFailed(false); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [reload]);
@@ -94,10 +94,11 @@ function PersonDialog({ team, person, action, onClose, onSaved }: { team: Team; 
       {self ? <p className="muted team-note">Only another admin can change your own role, offices, services or access.</p> : <>
         <div className="field-label team-role"><span>Role</span><SelectMenu ariaLabel="Role" value={draft.role} onChange={(role) => patch({ role: role as Viewer['role'] })} options={(['employee', 'super_admin'] as const).map((role) => ({ value: role, label: ROLE_LABELS[role] }))} /></div>
         {admin ? <p className="muted team-note">An admin sees all offices and services, manages the team, and can change cadences and messages and delete leads.</p> : <>
-          <Choices legend="Offices" allLabel="All offices" hint="Leads with no known office are shown only with All offices." all={draft.all_offices} ids={draft.office_ids} items={team.offices}
+          <Choices legend="Offices" allLabel="All offices" hint="Leads with no known office are shown only with All offices." all={draft.all_offices} ids={draft.office_ids}
+            items={choicesFor(team.offices, person?.office_ids ?? [])}
             onAll={(all_offices) => patch({ all_offices })} onIds={(office_ids) => patch({ office_ids })} />
           <Choices legend="Services" allLabel="All services" hint="Leads with no known service are always shown." all={draft.all_services} ids={draft.service_ids}
-            items={serviceChoices(team.services, person?.service_ids ?? []).map((service) => (service.is_active ? service : { ...service, name: `${service.name} (switched off)` }))}
+            items={choicesFor(team.services, person?.service_ids ?? [])}
             onAll={(all_services) => patch({ all_services })} onIds={(service_ids) => patch({ service_ids })} />
         </>}
       </>}

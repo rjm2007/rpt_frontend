@@ -20,7 +20,7 @@ picks the page from the URL on the client.
 | `session.ts` | Server-only: signs/reads the session cookie (which staff id, password or Google), checks passwords from `DASHBOARD_USERS_JSON`, `getSession()`. |
 | `staff-backend.ts` | Server-only calls to the backend: turn a proven login into a staff person, `loadViewer()` (`GET me`), identity headers for the proxy. |
 | `google-signin.ts` | Server-only Google sign-in (OpenID Connect code flow with state, nonce, PKCE; token checked with `jose`). `scripts/fake-google.mjs` stands in for Google in tests and local runs. |
-| `viewer.ts` | The signed-in person (`Viewer`), location picker choices, per-person browser storage keys (`userKey`). Any new `localStorage` / `sessionStorage` key must go through `userKey`. |
+| `viewer.ts` | The signed-in person (`Viewer`), location picker choices, per-person browser storage keys (`userKey`). Any new `localStorage` / `sessionStorage` key must go through `userKey`; one that can name patients also goes into `dropOldAccess` (cleared when the person's access changes). |
 | `team.ts`, `team-page.tsx` | Administration -> Team (admins): people, role, offices, services, switch off, reset Google link (rules tested in `team.test.ts`). |
 | `layout.tsx`, `globals.css` | Root layout (theme bootstrap from `localStorage`) and all styles. |
 | `login/` | Login page and form (Google button, employee ID + password), `messages.ts` (words for every refusal). |

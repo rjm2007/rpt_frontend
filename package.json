@@ -25,6 +25,7 @@
     "test:try": "node --experimental-strip-types --test app/try/try-data.test.ts",
     "test:clinics": "node --experimental-strip-types --test app/clinics.test.ts",
     "test:poll": "node --experimental-strip-types --test app/poll.test.ts",
+    "test:routes": "node --import ./scripts/test-loader.mjs --experimental-strip-types --test app/api/routes.test.ts",
     "test:team": "node --experimental-strip-types --test app/team.test.ts"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '../../../session';
+import { readSessionCookieValue, SESSION_COOKIE } from '../../../session';
 import { sessionHeaders } from '../../../staff-backend';
 import { backendOrigin } from '../../../dashboard-origin';
 
@@ -18,7 +18,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path?: s
   // A valid signed session is required in every environment. The old build
   // allowed an unauthenticated local preview here; that is deliberately gone,
   // because this route reaches real patient data whatever NODE_ENV says.
-  const session = await getSession();
+  const session = await readSessionCookieValue(request.cookies.get(SESSION_COOKIE)?.value).catch(() => null);
   if (!session) {
     return NextResponse.json({ detail: 'authentication required' }, { status: 401 });
   }

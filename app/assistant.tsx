@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Lead } from './dashboard-data';
 import { displayEnum } from './display';
 import { dashboardFetch } from './dashboard-client';
+import { userKey } from './viewer';
 
 // The backend assistant only ever sees leads the staff member has explicitly
 // loaded (at most three), so loading a lead is the first thing the UI does.
@@ -35,11 +36,11 @@ export function newChat(leadIds: string[] = []): Chat {
   return { id: crypto.randomUUID(), title: 'New chat', leadIds, messages: [], updated: Date.now() };
 }
 
-export function loadChats(): Chat[] {
-  try { return JSON.parse(localStorage.getItem(CHATS_KEY) ?? '[]') as Chat[]; } catch { return []; }
+export function loadChats(userId: string): Chat[] {
+  try { return JSON.parse(localStorage.getItem(userKey(CHATS_KEY, userId)) ?? '[]') as Chat[]; } catch { return []; }
 }
-export function saveChats(chats: Chat[]) {
-  try { localStorage.setItem(CHATS_KEY, JSON.stringify(chats.slice(0, 50))); } catch { /* storage unavailable */ }
+export function saveChats(chats: Chat[], userId: string) {
+  try { localStorage.setItem(userKey(CHATS_KEY, userId), JSON.stringify(chats.slice(0, 50))); } catch { /* storage unavailable */ }
 }
 
 // Streams one answer from the backend. onDelta receives text as it arrives.
@@ -215,7 +216,7 @@ export function AssistantChat({ chat, leads, currentPath, onChange, compact = fa
 }
 
 // Floating button + popover. Drag a lead card over the button and it opens.
-export function AssistantDock({ leads, currentPath, currentLeadId }: { leads: Lead[]; currentPath: string; currentLeadId?: string }) {
+export function AssistantDock({ leads, currentPath, currentLeadId, userId }: { leads: Lead[]; userId: string; currentPath: string; currentLeadId?: string }) {
   const [open, setOpen] = useState(false);
   const [armed, setArmed] = useState(false);
   const [chat, setChat] = useState<Chat>(() => newChat());
@@ -239,7 +240,7 @@ export function AssistantDock({ leads, currentPath, currentLeadId }: { leads: Le
   function loadCurrent() { if (currentLeadId && !chat.leadIds.includes(currentLeadId) && chat.leadIds.length < MAX_LEADS) setChat((current) => touch(current, { leadIds: [...current.leadIds, currentLeadId] })); }
   function openFullPage() {
     // Hand the popover's chat to the full page so nothing is lost.
-    saveChats([{ ...chat, title: chat.messages[0]?.content.slice(0, 60) ?? chat.title }, ...loadChats().filter((item) => item.id !== chat.id)]);
+    saveChats([{ ...chat, title: chat.messages[0]?.content.slice(0, 60) ?? chat.title }, ...loadChats(userId).filter((item) => item.id !== chat.id)], userId);
     window.open(`/assistant?chat=${chat.id}`, '_blank', 'noopener');
   }
   return <>
@@ -263,21 +264,21 @@ export function AssistantDock({ leads, currentPath, currentLeadId }: { leads: Le
 }
 
 // Full page: chat history on the left, lead picker, and the same chat body.
-export function AssistantPage({ leads, initialChatId }: { leads: Lead[]; initialChatId: string | null }) {
+export function AssistantPage({ leads, initialChatId, userId }: { leads: Lead[]; userId: string; initialChatId: string | null }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState<string>('');
   const [search, setSearch] = useState('');
   useEffect(() => {
     // localStorage exists only in the browser: read it after hydration.
-    const stored = loadChats();
+    const stored = loadChats(userId);
     const first = stored.find((chat) => chat.id === initialChatId) ?? stored[0] ?? newChat();
     setChats(stored.some((chat) => chat.id === first.id) ? stored : [first, ...stored]); // eslint-disable-line react-hooks/set-state-in-effect
     setActiveId(first.id);
-  }, [initialChatId]);
+  }, [initialChatId, userId]);
   const active = chats.find((chat) => chat.id === activeId);
-  function update(next: Chat) { setChats((current) => { const list = [next, ...current.filter((chat) => chat.id !== next.id)]; saveChats(list); return list; }); }
-  function create() { const chat = newChat(); setChats((current) => { const list = [chat, ...current]; saveChats(list); return list; }); setActiveId(chat.id); }
-  function remove(id: string) { setChats((current) => { const remaining = current.filter((chat) => chat.id !== id); const list = remaining.length ? remaining : [newChat()]; saveChats(list); if (id === activeId) setActiveId(list[0].id); return list; }); }
+  function update(next: Chat) { setChats((current) => { const list = [next, ...current.filter((chat) => chat.id !== next.id)]; saveChats(list, userId); return list; }); }
+  function create() { const chat = newChat(); setChats((current) => { const list = [chat, ...current]; saveChats(list, userId); return list; }); setActiveId(chat.id); }
+  function remove(id: string) { setChats((current) => { const remaining = current.filter((chat) => chat.id !== id); const list = remaining.length ? remaining : [newChat()]; saveChats(list, userId); if (id === activeId) setActiveId(list[0].id); return list; }); }
   const matches = search.trim() ? leads.filter((lead) => lead.full_name.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 8) : [];
   if (!active) return null;
   return <><header className="page-heading"><div><h1>Outreach Assistant</h1><p>Ask about a lead or how the dashboard works. Read-only: nothing is changed or sent.</p></div></header>

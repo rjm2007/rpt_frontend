@@ -11,6 +11,7 @@ import { dashboardFetch } from './dashboard-client';
 import { clinicZone, defaultClinic, keepService, servicesAt } from './clinics';
 import { timezoneLabel, visitWhen } from './display';
 import { useClinicDirectory } from './use-clinics';
+import { userKey } from './viewer';
 import styles from './sms-agent-test.module.css';
 import {
   actionLabel, addPatientMessage, answeredTextId, applyReply, awaitingReply, chatPreview, chatRoom, chatTranscript, continueChat, defaultSetup,
@@ -34,11 +35,11 @@ function makeId() {
   try { return crypto.randomUUID(); } catch { return `${now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
 }
 
-function loadChats(): Chat[] {
-  try { return parseStoredChats(localStorage.getItem(STORAGE_KEY)); } catch { return []; }
+function loadChats(userId: string): Chat[] {
+  try { return parseStoredChats(localStorage.getItem(userKey(STORAGE_KEY, userId))); } catch { return []; }
 }
-function saveChats(chats: Chat[]) {
-  try { localStorage.setItem(STORAGE_KEY, serializeChats(chats)); } catch { /* storage full or blocked: the chat still works for this visit */ }
+function saveChats(chats: Chat[], userId: string) {
+  try { localStorage.setItem(userKey(STORAGE_KEY, userId), serializeChats(chats)); } catch { /* storage full or blocked: the chat still works for this visit */ }
 }
 
 function timeOf(at: number) { return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
@@ -265,7 +266,7 @@ function LivePanel({ chat }: { chat: LiveChat | null }) {
   </>;
 }
 
-export function SmsAgentTestPage() {
+export function SmsAgentTestPage({ userId }: { userId: string }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState('');
@@ -292,13 +293,13 @@ export function SmsAgentTestPage() {
   useEffect(() => {
     mounted.current = true;
     // localStorage exists only in the browser: read it after hydration.
-    const stored = loadChats();
+    const stored = loadChats(userId);
     setChats(stored); // eslint-disable-line react-hooks/set-state-in-effect
     setActiveId(stored[0]?.id ?? '');
     setLoaded(true);
     return () => { mounted.current = false; };
-  }, []);
-  useEffect(() => { if (loaded) saveChats(chats); }, [chats, loaded]);
+  }, [userId]);
+  useEffect(() => { if (loaded) saveChats(chats, userId); }, [chats, loaded, userId]);
 
   useEffect(() => {
     let live = true;

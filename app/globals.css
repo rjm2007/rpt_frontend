@@ -969,6 +969,21 @@ tr.row-booked td:first-child { border-left: 3px solid var(--green); }
   border-radius: 8px;
   font: inherit;
 }
+.login-google { gap: 10px; text-decoration: none; }
+.login-or { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: 13px; }
+.login-or::before, .login-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+/* Team page */
+.team-table tr.is-off td:not(:last-child) { color: var(--muted); }
+.team-table .secondary { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.team-dialog .team-role { margin-top: 16px; }
+.team-dialog .login-error { margin-top: 16px; }
+.modal p.team-note { margin-top: 16px; font-size: 14px; }
+.team-choices { min-width: 0; margin: 18px 0 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 16px; }
+.team-choices legend { margin-bottom: 6px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.team-choices label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; color: var(--ink-2); }
+.team-choices label:first-of-type, .team-choices small { grid-column: 1 / -1; }
+.team-choices small { color: var(--muted); font-size: 13px; }
+.team-access { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 /* Board drop targets */
 .pipeline-column { transition: background .15s, border-color .15s, box-shadow .15s; }
 .pipeline-column.drop-target { background: var(--wash); border-color: var(--status); box-shadow: inset 0 0 0 2px var(--status); }
@@ -1497,6 +1512,8 @@ td.nowrap { white-space: nowrap; }
   .run-step .text-action { min-height: 44px; }
   .plan-step-detail .enabled-check, .cadence-status-toggle, .filter-panel label { min-height: 44px; }
   .assistant-history-item > button:last-child { width: 44px; height: 44px; }
+  .team-choices { grid-template-columns: minmax(0,1fr); }
+  .team-choices label, .team-table .secondary { min-height: 44px; }
   /* The switch keeps its look; an invisible frame makes the tap area 48x44. */
   .toggle-row button { position: relative; }
   .toggle-row button::after { content: ''; position: absolute; inset: -9px 0; }

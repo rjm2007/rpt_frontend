@@ -1,3 +1,4 @@
+import type { Viewer } from './viewer';
 import type { Appointment, BookingTag } from './appointment-data';
 
 export type LeadStage = 'new' | 'cadence' | 'attention' | 'booked' | 'closed';
@@ -240,7 +241,10 @@ export type Snapshot = {
   cadence: Array<Record<string, unknown>>;
   templates: Array<Record<string, unknown>>;
   providers: Array<Record<string, unknown>>;
-  system: Record<string, number>;
+  // Null = a total over every office, not shown to a person limited to some.
+  system: Record<string, number | null>;
+  // Who is signed in, as of this read.
+  viewer?: Viewer;
   clinic_today?: string;
   metrics?: Metrics;
   metrics_by_location?: Record<string, Metrics>;
@@ -269,13 +273,6 @@ export type ActivityEntry = {
   category: 'employee' | 'calls' | 'messages' | 'appointments' | 'cadence' | 'review';
   title: string;
   details: Record<string, unknown>;
-};
-
-export type StaffMember = {
-  user_id: string;
-  employee_id: string;
-  display_name: string;
-  role: 'super_admin' | 'employee';
 };
 
 export const emptySnapshot: Snapshot = {

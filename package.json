@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test:display": "node --experimental-strip-types --test app/display.test.ts",
     "test:cadence": "node --experimental-strip-types --test app/cadence.test.ts",
-    "test:auth": "node --experimental-strip-types --test app/session.test.ts",
+    "test:auth": "node --experimental-strip-types --test app/session.test.ts app/google-signin.test.ts",
     "test:dashboard": "node --experimental-strip-types --test app/dashboard-client.test.ts app/dashboard-data.test.ts",
     "test:calendar": "node --experimental-strip-types --test app/appointment-data.test.ts",
     "test:review": "node --experimental-strip-types --test app/review.test.ts",
@@ -24,9 +24,12 @@
     "test:sms-agent": "node --experimental-strip-types --test app/sms-agent-test-data.test.ts",
     "test:try": "node --experimental-strip-types --test app/try/try-data.test.ts",
     "test:clinics": "node --experimental-strip-types --test app/clinics.test.ts",
-    "test:poll": "node --experimental-strip-types --test app/poll.test.ts"
+    "test:poll": "node --experimental-strip-types --test app/poll.test.ts",
+    "test:routes": "node --import ./scripts/test-loader.mjs --experimental-strip-types --test app/api/routes.test.ts",
+    "test:team": "node --experimental-strip-types --test app/team.test.ts"
   },
   "dependencies": {
+    "jose": "6.3.1",
     "next": "16.3.8",
     "react": "19.2.8",
     "react-dom": "19.2.8"

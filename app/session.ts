@@ -1,20 +1,15 @@
-export type StaffRole = 'super_admin' | 'employee';
+// Who is signed in (server only). The signed cookie says which team member this is and how they proved
+// it; name, role, offices and services always come from the backend (staff-backend.ts), never from here.
 
-export type StaffUser = {
-  userId: string;
-  employeeId: string;
-  displayName: string;
-  role: StaffRole;
+export type Session = {
+  method: 'password' | 'google';
+  staffId: number;
+  // Goes up when an admin switches the person off or resets their Google link: older cookies stop working.
+  sessionVersion: number;
 };
 
-export type StaffRosterMember = {
-  user_id: string;
-  employee_id: string;
-  display_name: string;
-  role: StaffRole;
-};
-
-type ConfiguredUser = StaffUser & { password: string; email?: string };
+type ConfiguredUser = { userId: string; password: string; email?: string };
+type SessionPayload = { m?: string; sid?: number; sv?: number; id?: string; version?: string };
 
 const COOKIE = 'rpt_staff_session';
 const MAX_AGE_SECONDS = 60 * 60 * 12;
@@ -24,6 +19,13 @@ function secret(): string {
   const value = process.env.DASHBOARD_SESSION_SECRET ?? '';
   if (value.length < 32) throw new Error('DASHBOARD_SESSION_SECRET must be at least 32 characters');
   return value;
+}
+
+/** Off (`DASHBOARD_PASSWORD_LOGIN_ENABLED=false`) = no password sign-in, and open password sessions end at once. */
+export function isPasswordLoginEnabled(): boolean {
+  const value = (process.env.DASHBOARD_PASSWORD_LOGIN_ENABLED ?? '').trim().toLowerCase();
+  // A typing mistake in the switch must not leave password login open.
+  return value === '' || value === 'true';
 }
 
 function configuredUsers(): ConfiguredUser[] {
@@ -37,6 +39,7 @@ function configuredUsers(): ConfiguredUser[] {
 
   const ids = new Set<string>();
   const emails = new Set<string>();
+  let superAdmins = 0;
   const users = input.map((entry): ConfiguredUser => {
     if (!entry || typeof entry !== 'object') throw new Error('dashboard user must be an object');
     const value = entry as Record<string, unknown>;
@@ -55,11 +58,12 @@ function configuredUsers(): ConfiguredUser[] {
     if (!displayName || displayName.length > 120) throw new Error('dashboard user name is invalid');
     if (password.length < 12) throw new Error('dashboard user password is invalid');
     if (role !== 'super_admin' && role !== 'employee') throw new Error('dashboard user role is invalid');
+    if (role === 'super_admin') superAdmins += 1;
     ids.add(id);
     if (email) emails.add(email);
-    return { userId: id, employeeId: id, displayName, password, email, role };
+    return { userId: id, password, email };
   });
-  if (users.filter((user) => user.role === 'super_admin').length !== 1) {
+  if (superAdmins !== 1) {
     throw new Error('exactly one super admin is required');
   }
   return users;
@@ -91,11 +95,8 @@ async function credentialVersion(user: ConfiguredUser): Promise<string> {
   return sign(`credential:${user.userId}:${user.password}`);
 }
 
-function publicUser(user: ConfiguredUser): StaffUser {
-  return { userId: user.userId, employeeId: user.employeeId, displayName: user.displayName, role: user.role };
-}
-
-export function isDashboardAuthConfigured(): boolean {
+export function isPasswordLoginConfigured(): boolean {
+  if (!isPasswordLoginEnabled()) return false;
   try {
     secret();
     configuredUsers();
@@ -105,59 +106,77 @@ export function isDashboardAuthConfigured(): boolean {
   }
 }
 
-export function getDashboardRoster(): StaffRosterMember[] {
-  return configuredUsers().map((user) => ({
-    user_id: user.userId,
-    employee_id: user.employeeId,
-    display_name: user.displayName,
-    role: user.role,
-  }));
-}
-
-export async function verifyDashboardCredentials(employeeId: string, password: string): Promise<StaffUser | null> {
+/** The id in DASHBOARD_USERS_JSON these credentials belong to, or null. */
+export async function verifyDashboardCredentials(employeeId: string, password: string): Promise<string | null> {
+  if (!isPasswordLoginEnabled()) return null;
   const login = employeeId.trim().toLowerCase();
   const user = configuredUsers().find((candidate) => candidate.userId === login || candidate.email === login);
   const expected = user?.password ?? 'invalid-dashboard-password';
   const [candidateDigest, expectedDigest] = await Promise.all([passwordDigest(password), passwordDigest(expected)]);
-  return user && safeEqual(candidateDigest, expectedDigest) ? publicUser(user) : null;
+  return user && safeEqual(candidateDigest, expectedDigest) ? user.userId : null;
 }
 
-export async function createSessionCookieValue(employeeId: string): Promise<string> {
-  const user = configuredUsers().find((candidate) => candidate.userId === employeeId.trim().toLowerCase());
-  if (!user) throw new Error('dashboard user is not configured');
-  const payload = JSON.stringify({
-    id: user.userId,
-    version: await credentialVersion(user),
-    exp: Math.floor(Date.now() / 1000) + MAX_AGE_SECONDS,
-  });
-  const encoded = base64url(new TextEncoder().encode(payload));
-  return `${encoded}.${await sign(encoded)}`;
+/** A signed value for one use: a cookie sealed for one purpose is refused for any other. */
+export async function seal(purpose: string, payload: object, maxAgeSeconds: number): Promise<string> {
+  const text = JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + maxAgeSeconds });
+  const encoded = base64url(new TextEncoder().encode(text));
+  return `${encoded}.${await sign(`${purpose}.${encoded}`)}`;
 }
 
-export async function readSessionCookieValue(raw: string | undefined): Promise<StaffUser | null> {
+export async function unseal<T>(purpose: string, raw: string | undefined): Promise<T | null> {
   if (!raw) return null;
   const [encoded, signature] = raw.split('.');
-  if (!encoded || !signature || !safeEqual(signature, await sign(encoded))) return null;
+  if (!encoded || !signature || !safeEqual(signature, await sign(`${purpose}.${encoded}`))) return null;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(Uint8Array.from(
       atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), (character) => character.charCodeAt(0),
-    ))) as { id?: string; version?: string; exp?: number };
-    if (!parsed.id || !parsed.version || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    const user = configuredUsers().find((candidate) => candidate.userId === parsed.id);
-    if (!user || !safeEqual(parsed.version, await credentialVersion(user))) return null;
-    return publicUser(user);
+    ))) as T & { exp?: number };
+    return parsed.exp && parsed.exp >= Math.floor(Date.now() / 1000) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-export async function getStaffUser(): Promise<StaffUser | null> {
+/** `loginId` is the DASHBOARD_USERS_JSON id of a password sign-in. */
+export async function createSessionCookieValue(session: Session, loginId?: string): Promise<string> {
+  const payload: SessionPayload = { m: session.method, sid: session.staffId, sv: session.sessionVersion };
+  if (session.method === 'password') {
+    const user = configuredUsers().find((candidate) => candidate.userId === loginId);
+    if (!user) throw new Error('dashboard user is not configured');
+    payload.id = user.userId;
+    payload.version = await credentialVersion(user);
+  }
+  return seal('session', payload, MAX_AGE_SECONDS);
+}
+
+export async function readSessionCookieValue(raw: string | undefined): Promise<Session | null> {
+  const parsed = await unseal<SessionPayload>('session', raw);
+  if (!parsed || !Number.isSafeInteger(parsed.sid) || !Number.isSafeInteger(parsed.sv)) return null;
+  const session = { staffId: parsed.sid!, sessionVersion: parsed.sv! };
+  if (parsed.m === 'google') return { method: 'google', ...session };
+  if (parsed.m !== 'password' || !isPasswordLoginEnabled()) return null;
+  try {
+    // A changed password or a user taken out of DASHBOARD_USERS_JSON ends the session.
+    const user = configuredUsers().find((candidate) => candidate.userId === parsed.id);
+    if (!user || !safeEqual(parsed.version ?? '', await credentialVersion(user))) return null;
+    return { method: 'password', ...session };
+  } catch {
+    return null;
+  }
+}
+
+export async function getSession(): Promise<Session | null> {
   try {
     const { cookies } = await import('next/headers');
     return await readSessionCookieValue((await cookies()).get(COOKIE)?.value);
   } catch {
     return null;
   }
+}
+
+/** Cookie settings shared by the session and the short-lived Google sign-in cookie. */
+export function cookieOptions(maxAge: number, path = '/') {
+  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path, maxAge };
 }
 
 export const SESSION_COOKIE = COOKIE;

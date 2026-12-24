@@ -7,14 +7,15 @@ import { BOOKING_TAGS, STATUS_BUCKETS, appointmentSummary, bookedByLabel, calend
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cadenceActionDescription, cadenceCallNames, cadenceStepName, cadenceRunSummary, isCadenceStep, reorderCadenceSteps, splitCadenceRuns, type CadenceEvent } from './cadence';
-import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot, filterSnapshot, Lead, LeadBoardPage, LeadDetail, LeadListPage, LeadStage, NumberBlock, Snapshot, StaffMember, StridePatientView } from './dashboard-data';
+import { ActivityEntry, BookingCard, CadenceStep, CadenceVersion, emptySnapshot, filterSnapshot, Lead, LeadBoardPage, LeadDetail, LeadListPage, LeadStage, NumberBlock, Snapshot, StridePatientView } from './dashboard-data';
 import { activeFilterCount, ALL_OWNERS, BOARD_BATCH, createdByDay, LIST_BATCH, LIST_STATE_KEY, leadBoardUrl, leadListUrl, listSubtitle, NO_FILTERS, PAGE_SIZES, pageCount, pageRows, readListState, refreshPlan, replaceColumns, shouldLoadMore, SOURCE_LABELS, type LeadFilters, type LeadSource, type ListState } from './lead-list';
 import { AssistantDock, AssistantPage, ThemeToggle, setLeadDragData } from './assistant';
 import { SmsAgentTestPage } from './sms-agent-test';
 import { clinicNames, findClinic } from './clinics';
 import { useClinicDirectory } from './use-clinics';
 import { ActivityKind, BOOKED_LOCKED_HINT, canMoveOnBoard, clientErrorMessage, clinicDateTimeValue, clinicWallTimeToIso, CLINIC_TZ, CLINIC_TZ_LABEL, defaultAfterUnblock, displayEnum, formatPhone, leadSourceLabel, numberBlockMessage, operationalMessage, UNBLOCK_RESULT, type AfterUnblock, sourceLabel, statusTone, leadActivity, activitySource, activityTitle, birthDateLabel, timezoneLabel, visitWhen, zoneAbbrev, dateTimeLabel, syncTone } from './display';
-import type { StaffUser } from './session';
+import { accessKey, dropSharedStorage, locationOptions, ROLE_LABELS, userKey, type Viewer } from './viewer';
+import { TeamPage } from './team-page';
 import { dashboardFetch } from './dashboard-client';
 import { startPoll } from './poll';
 import { ResolveDialog, ReviewCard, ReviewChoices } from './review-panel';
@@ -157,8 +158,10 @@ function NavIcon({ name }: { name: string }) {
   );
 }
 
+// What the person of this tab could see when its data was loaded.
+let tabAccess = '';
 
-export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffMember[] }) {
+export function DashboardShell({ user }: { user: Viewer }) {
   const pathname = usePathname();
   const search = useSearchParams();
   const router = useRouter();
@@ -178,6 +181,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
   // The Leads pages read their own data (lead-list / lead-board / the lead record); there the
   // snapshot is only owners and counts, so it is polled less often.
   const slowSnapshot = pathname.startsWith('/leads');
+  const access = accessKey(user);
   const accountMenu = useRef<HTMLDetailsElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const topMenuButton = useRef<HTMLButtonElement>(null);
@@ -222,6 +226,15 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileMenuOpen]);
 
+  // Pages opened after an access change get the new person from the server while this tab still holds
+  // calendars and lists of the old offices in memory: start again.
+  useEffect(() => {
+    if (tabAccess && tabAccess !== access) window.location.reload();
+    tabAccess = access;
+  }, [access]);
+  useEffect(() => {
+    try { dropSharedStorage(window.localStorage, window.sessionStorage); } catch { /* storage blocked: nothing kept */ }
+  }, []);
   // The clinics come from the database (owner, 2026-11-26), never from this file.
   const { directory: clinics, loaded: clinicsLoaded } = useClinicDirectory();
   // Analytics also includes historical offices and unassigned leads. Only active
@@ -238,15 +251,15 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
   useEffect(() => {
     if (!clinicsLoaded) return;
     try {
-      const saved = window.localStorage.getItem('rpt-location');
+      const saved = window.localStorage.getItem(userKey('rpt-location', user.user_id));
       const known = findClinic(clinics, saved)?.name;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after mount
       if (known) setSelectedLocationState(known);
     } catch { /* storage blocked: All Locations */ }
-  }, [clinicsLoaded, clinics]);
+  }, [clinicsLoaded, clinics, user.user_id]);
   function setSelectedLocation(value: string) {
     setSelectedLocationState(value);
-    try { window.localStorage.setItem('rpt-location', value); } catch { /* storage blocked: not remembered */ }
+    try { window.localStorage.setItem(userKey('rpt-location', user.user_id), value); } catch { /* storage blocked: not remembered */ }
   }
 
   useEffect(() => {
@@ -258,6 +271,9 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
       dashboardFetch('/api/dashboard/snapshot', { signal: controller.signal })
         .then((response) => response.ok ? response.json() as Promise<Snapshot> : Promise.reject())
         .then((data) => {
+          // An admin changed what this person may see: start again, so nothing of an office they
+          // lost stays on the screen.
+          if (data.viewer && accessKey(data.viewer) !== access) { window.location.reload(); return; }
           const body = JSON.stringify({ ...data, generated_at: null });
           if (body !== last) { last = body; setSnapshot(data); }
           setSnapshotLoaded(true); setConnection('live');
@@ -268,7 +284,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     const stopPoll = startPoll(refresh, slowSnapshot ? 60000 : 20000);
     window.addEventListener(REFRESH_SNAPSHOT, refresh);
     return () => { controller.abort(); stopPoll(); window.removeEventListener(REFRESH_SNAPSHOT, refresh); };
-  }, [reloadKey, slowSnapshot]);
+  }, [reloadKey, slowSnapshot, access]);
 
   useEffect(() => {
     if (!leadId) return;
@@ -393,8 +409,8 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error();
-      router.replace('/login');
-      router.refresh();
+      // A full page load: nothing this person had open stays in memory for the next one.
+      window.location.replace('/login');
     } catch { showNotice('Sign out failed. Try again.', 'error'); }
   }
 
@@ -432,14 +448,14 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
           <Link href="/" className="client-logo" aria-label="Rausch Physical Therapy & Wellness home"><span className="sr-only">Rausch Physical Therapy & Wellness</span></Link>
           <div className="product-name">{activeLabel}</div>
           <div className="top-actions">
-            <SelectMenu className="location-control" ariaLabel="Filter dashboard by location" value={selectedLocation} onChange={setSelectedLocation} icon={<MapPinIcon />} options={['All Locations', ...locations].map((location) => ({ value: location, label: location }))} />
+            <SelectMenu className="location-control" ariaLabel="Filter dashboard by location" value={selectedLocation} onChange={setSelectedLocation} icon={<MapPinIcon />} options={locationOptions(user, locations)} />
             {pathname !== '/leads' && <form className="global-search" role="search" onSubmit={searchDashboard}><span className="search-icon" aria-hidden="true"><SearchIcon /></span><input aria-label="Search leads" value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} placeholder="Search leads" /></form>}
-            <ThemeToggle /><span className={`connection ${unavailable ? 'offline' : connection}`} role="status"><i aria-hidden="true" />{unavailable ? 'Offline' : connection === 'live' ? 'Connected' : 'Connecting…'}</span><details className="account-menu" ref={accountMenu}><summary className="avatar" title={user.displayName} aria-label={`Account menu for ${user.displayName}`}>{initials(user.displayName)}</summary><div><strong>{user.displayName}</strong><small>{user.role === 'super_admin' ? 'Administrator' : 'Team member'} · {user.employeeId}</small><button type="button" aria-label="Sign out" onClick={() => void signOut()}>Sign out</button></div></details>
+            <ThemeToggle /><span className={`connection ${unavailable ? 'offline' : connection}`} role="status"><i aria-hidden="true" />{unavailable ? 'Offline' : connection === 'live' ? 'Connected' : 'Connecting…'}</span><details className="account-menu" ref={accountMenu}><summary className="avatar" title={user.name} aria-label={`Account menu for ${user.name}`}>{initials(user.name)}</summary><div><strong>{user.name}</strong><small>{ROLE_LABELS[user.role]}</small><button type="button" aria-label="Sign out" onClick={() => void signOut()}>Sign out</button></div></details>
           </div>
         </header>
-        <main className="content" id="main-content" tabIndex={-1}>{unavailable && !canShowData ? <OfflineState onRetry={retryConnection} /> : <>{unavailable && <div className="connection-notice" role="alert"><p><strong>Updates paused.</strong> You’re viewing the last loaded data. Reconnect before making changes.</p><button className="secondary" type="button" onClick={retryConnection}>Retry connection</button></div>}{renderPage(pathname, search.get('view'), search.get('search'), search.get('stage'), search.get('owner'), search.get('chat'), visibleSnapshot, connection === 'loading', detail, router, action, resolveLeadReview, publishTemplate, user.role, staff, user.userId)}</>}</main>
+        <main className="content" id="main-content" tabIndex={-1}>{unavailable && !canShowData ? <OfflineState onRetry={retryConnection} /> : <>{unavailable && <div className="connection-notice" role="alert"><p><strong>Updates paused.</strong> You’re viewing the last loaded data. Reconnect before making changes.</p><button className="secondary" type="button" onClick={retryConnection}>Retry connection</button></div>}{renderPage(pathname, search.get('view'), search.get('search'), search.get('stage'), search.get('owner'), search.get('chat'), visibleSnapshot, connection === 'loading', detail, router, action, resolveLeadReview, publishTemplate, user.role, user.user_id)}</>}</main>
       </div>
-      {pathname !== '/assistant' && pathname !== SMS_AGENT_TEST_PATH && <AssistantDock leads={snapshot.leads} currentPath={pathname} currentLeadId={leadId} />}
+      {pathname !== '/assistant' && pathname !== SMS_AGENT_TEST_PATH && <AssistantDock userId={user.user_id} leads={snapshot.leads} currentPath={pathname} currentLeadId={leadId} />}
       {notice && <div className={`toast ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><b aria-hidden="true">{notice.tone === 'error' ? '!' : '✓'}</b><span>{notice.message}</span><button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
     </div>
   );
@@ -448,7 +464,7 @@ export function DashboardShell({ user, staff }: { user: StaffUser; staff: StaffM
 // The SMS agent sandbox chat (sms-agent-test.tsx); its floating assistant button would cover the Send button.
 const SMS_AGENT_TEST_PATH = '/administration/sms-agent-test';
 
-function renderPage(path: string, view: string | null, query: string | null, stage: string | null, owner: string | null, chatId: string | null, snapshot: Snapshot, loading: boolean, detail: LeadDetail | null, router: ReturnType<typeof useRouter>, action: DashboardAction, onReviewResolved: (id: string, choice: ReviewChoice) => void, onTemplatePublished: (id: string, body: string, name: string) => void, role: StaffUser['role'], staff: StaffMember[], userId = '') {
+function renderPage(path: string, view: string | null, query: string | null, stage: string | null, owner: string | null, chatId: string | null, snapshot: Snapshot, loading: boolean, detail: LeadDetail | null, router: ReturnType<typeof useRouter>, action: DashboardAction, onReviewResolved: (id: string, choice: ReviewChoice) => void, onTemplatePublished: (id: string, body: string, name: string) => void, role: Viewer['role'], userId: string) {
   const requestedLeadId = path.match(/^\/leads\/([0-9a-f-]+)/i)?.[1];
   // Narrowed to a non-null LeadDetail so the lead routes below typecheck; the
   // runtime behaviour is unchanged.
@@ -456,15 +472,16 @@ function renderPage(path: string, view: string | null, query: string | null, sta
   if (requestedLeadId && !leadDetail) return <SkeletonLeadDetail path={path} />;
   if (path === '/') return <HomePage snapshot={snapshot} loading={loading} />;
   // Mounted at once: the Leads page loads its own rows and does not wait for the snapshot.
-  if (path === '/leads') return <LeadsPage key={`${view}-${query}-${stage}-${owner}`} snapshot={snapshot} staff={staff} mode={view === 'list' ? 'list' : 'board'} initialQuery={query ?? ''} initialStage={stage && Object.hasOwn(statusMeta, stage) ? stage as LeadStage : null} initialOwner={owner ?? ''} router={router} action={action} />;
-  if (path === '/assistant') return <AssistantPage leads={snapshot.leads} initialChatId={chatId} />;
+  if (path === '/leads') return <LeadsPage key={`${view}-${query}-${stage}-${owner}`} snapshot={snapshot} userId={userId} mode={view === 'list' ? 'list' : 'board'} initialQuery={query ?? ''} initialStage={stage && Object.hasOwn(statusMeta, stage) ? stage as LeadStage : null} initialOwner={owner ?? ''} router={router} action={action} />;
+  if (path === '/assistant') return <AssistantPage userId={userId} leads={snapshot.leads} initialChatId={chatId} />;
   if (path === '/appointments') return <AppointmentsPage userId={userId} snapshot={snapshot} location={snapshot.calendar_location ?? "All Locations"} />;
   if (path === '/review') return <ReviewPage snapshot={snapshot} action={action} onResolved={onReviewResolved} loading={loading} role={role} />;
   if (path === '/analytics') return <AnalyticsPage snapshot={snapshot} loading={loading} />;
   // Before the admin gate: the backend lets any signed-in staff member use the sandbox (docs/SMS_AGENT.md).
-  if (path === SMS_AGENT_TEST_PATH) return <SmsAgentTestPage />;
+  if (path === SMS_AGENT_TEST_PATH) return <SmsAgentTestPage userId={userId} />;
   if (path.startsWith('/administration') && role !== 'super_admin') return <Empty title="Administrator access required" body="Team members can manage every lead, while organization-wide settings stay protected." />;
   if (path === '/administration') return <AdministrationPage snapshot={snapshot} action={action} />;
+  if (path === '/administration/team') return <TeamPage action={action} />;
   if (path === '/administration/cadence') return <GlobalCadencePage snapshot={snapshot} action={action} loading={loading} />;
   if (path === '/administration/templates') return <TemplateStudio snapshot={snapshot} action={action} onPublished={onTemplatePublished} />;
   if (/^\/leads\/[0-9a-f-]+\/conversations\/sms$/i.test(path)) return <LeadFrame detail={leadDetail!} tab="conversations" action={action} role={role}><SmsPage detail={leadDetail!} action={action} /></LeadFrame>;
@@ -568,11 +585,11 @@ type BoardColumns = Record<LeadStage, { rows: Lead[]; total: number }>;
 
 // The Leads page asks the backend for one batch at a time (lead-list.ts): search and filters cover
 // every lead, not the newest 250 the snapshot carries.
-function LeadsPage({ snapshot, staff, mode, initialQuery, initialStage, initialOwner, router, action }: { snapshot: Snapshot; staff: StaffMember[]; mode: 'board' | 'list'; initialQuery: string; initialStage: LeadStage | null; initialOwner: string; router: ReturnType<typeof useRouter>; action: DashboardAction }) {
+function LeadsPage({ snapshot, userId, mode, initialQuery, initialStage, initialOwner, router, action }: { snapshot: Snapshot; userId: string; mode: 'board' | 'list'; initialQuery: string; initialStage: LeadStage | null; initialOwner: string; router: ReturnType<typeof useRouter>; action: DashboardAction }) {
   // Back from a lead returns to the same search, filters and page (a link with ?search / ?stage / ?owner starts fresh).
   const [restored] = useState(() => {
     if (mode !== 'list' || initialQuery || initialStage || initialOwner) return null;
-    try { return readListState(window.sessionStorage.getItem(LIST_STATE_KEY)); } catch { return null; }
+    try { return readListState(window.sessionStorage.getItem(userKey(LIST_STATE_KEY, userId))); } catch { return null; }
   });
   const [query, setQuery] = useState(restored?.search ?? initialQuery);
   const [search, setSearch] = useState((restored?.search ?? initialQuery).trim());
@@ -580,17 +597,17 @@ function LeadsPage({ snapshot, staff, mode, initialQuery, initialStage, initialO
   const [filters, setFilters] = useState<LeadFilters>(restored?.filters ?? { ...NO_FILTERS, stages: initialStage ? [initialStage] : [], owner: initialOwner || ALL_OWNERS });
   const location = snapshot.calendar_location ?? 'All Locations';
   // Owners on any lead (the backend counts every lead; the loaded snapshot leads are only the newest).
-  const owners = useMemo(() => [ALL_OWNERS, ...Array.from(new Set([...staff.map((member) => member.display_name), ...(snapshot.owners ?? snapshot.leads.map((lead) => lead.owner || 'Unassigned'))]))], [staff, snapshot.owners, snapshot.leads]);
+  const owners = useMemo(() => [ALL_OWNERS, ...Array.from(new Set(snapshot.owners ?? snapshot.leads.map((lead) => lead.owner || 'Unassigned')))], [snapshot.owners, snapshot.leads]);
   // Switching List / Board keeps the search and owner (it used to drop them, and the list could
   // bring back an older remembered search instead).
   const carry = `${search ? `&search=${encodeURIComponent(search)}` : ''}${filters.owner !== ALL_OWNERS ? `&owner=${encodeURIComponent(filters.owner)}` : ''}`;
   const views = <div className="segmented" aria-label="Lead view"><Link className={mode === 'list' ? 'selected' : ''} aria-current={mode === 'list' ? 'page' : undefined} href={`/leads?view=list${carry}`}><span className="view-icon" aria-hidden="true"><ListIcon /></span>List</Link><Link className={mode === 'board' ? 'selected' : ''} aria-current={mode === 'board' ? 'page' : undefined} href={carry ? `/leads?${carry.slice(1)}` : '/leads'}><span className="view-icon" aria-hidden="true"><BoardIcon /></span>Board</Link></div>;
   const searchBox = <label className="search-field"><span className="search-icon" aria-hidden="true"><SearchIcon /></span><input aria-label="Search leads by name, phone or email" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, phone, email" /></label>;
   if (mode === 'board') return <LeadBoard owner={filters.owner} owners={owners} onOwner={(owner) => setFilters((current) => ({ ...current, owner }))} search={search} location={location} stage={initialStage} views={views} searchBox={searchBox} router={router} action={action} />;
-  return <LeadList filters={filters} onFilters={setFilters} owners={owners} search={search} location={location} restored={restored} tools={<>{views}{searchBox}</>} router={router} />;
+  return <LeadList userId={userId} filters={filters} onFilters={setFilters} owners={owners} search={search} location={location} restored={restored} tools={<>{views}{searchBox}</>} router={router} />;
 }
 
-function LeadList({ filters, onFilters, owners, search, location, restored, tools, router }: { filters: LeadFilters; onFilters: (filters: LeadFilters) => void; owners: string[]; search: string; location: string; restored: ListState | null; tools: ReactNode; router: ReturnType<typeof useRouter> }) {
+function LeadList({ userId, filters, onFilters, owners, search, location, restored, tools, router }: { userId: string; filters: LeadFilters; onFilters: (filters: LeadFilters) => void; owners: string[]; search: string; location: string; restored: ListState | null; tools: ReactNode; router: ReturnType<typeof useRouter> }) {
   const key = leadListUrl(filters, search, location, 0);
   const [result, setResult] = useState<{ key: string; page: LeadListPage | null; error: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -635,8 +652,8 @@ function LeadList({ filters, onFilters, owners, search, location, restored, tool
   const page = pageState.key === key ? Math.min(pageState.page, pageCount(rows.length, size)) : 1;
   const pages = pageCount(rows.length, size);
   useEffect(() => {
-    try { window.sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify({ search, filters, page: pageState.key === key ? pageState.page : 1, size, loaded: rows.length } satisfies ListState)); } catch { /* private window: nothing remembered */ }
-  }, [search, filters, pageState, key, size, rows.length]);
+    try { window.sessionStorage.setItem(userKey(LIST_STATE_KEY, userId), JSON.stringify({ search, filters, page: pageState.key === key ? pageState.page : 1, size, loaded: rows.length } satisfies ListState)); } catch { /* private window: nothing remembered */ }
+  }, [search, filters, pageState, key, size, rows.length, userId]);
   async function loadMore() {
     if (!data?.page || loadingMore || rows.length >= total) return;
     setLoadingMore(true);
@@ -808,7 +825,7 @@ The remaining schedule is discarded and a new cadence begins from today. They wi
     {board?.key === key && !columns ? <Panel><Empty title="Leads could not be loaded" body="Check the connection, then try again." /></Panel> : !columns ? <SkeletonBoard stage={stage} /> : !BOARD_STAGES.some((column) => columns[column].total) ? <Panel><Empty title="No matching leads" body="Try another owner, location, or search term." /></Panel> : <>{!stage && <div className="column-picker" role="group" aria-label="Board column">{BOARD_STAGES.map((column) => <button className={`${column} ${shown === column ? 'selected' : ''}`} type="button" aria-pressed={shown === column} key={column} onClick={() => setPicked(column)}><StatusGlyph stage={column} size="compact" /><span>{statusMeta[column].label}</span><small>{columns[column].total.toLocaleString()}</small></button>)}</div>}<section className="pipeline paged">{BOARD_STAGES.map((column) => { const { rows, total } = columns[column]; return <article className={`pipeline-column ${column} ${over === column ? 'drop-target' : ''} ${total ? '' : 'is-empty'} ${shown === column ? 'is-picked' : ''}`} key={column} onDragOver={(event) => { if (!dragging) return; event.preventDefault(); setOver(column); }} onDragLeave={() => setOver((current) => current === column ? null : current)} onDrop={(event) => { event.preventDefault(); void drop(column); }}><header><StatusGlyph stage={column} /><h2 title={statusMeta[column].label}>{statusMeta[column].label}</h2><small>{total.toLocaleString()}</small></header><div className="lead-stack" onScroll={(event) => { const node = event.currentTarget; if (shouldLoadMore(node.scrollTop, node.clientHeight, node.scrollHeight, rows.length, total)) void loadMore(column); }}>{rows.map((lead) => <LeadCard lead={lead} key={lead.id} onOpen={() => router.push(`/leads/${lead.id}`)} dragging={dragging === lead.id} onDragStart={() => setDragging(lead.id)} onDragEnd={() => { setDragging(null); setOver(null); }} />)}{loading[column] && <>{[0, 1].map((item) => <div className="lead-card skeleton-card" key={`more-${item}`} aria-hidden="true"><Skeleton w="62%" h={17} /><Skeleton w="45%" /><Skeleton w="52%" h={24} /></div>)}<p className="column-note" role="status">Loading {BOARD_BATCH} more…</p></>}{!loading[column] && total > 0 && rows.length >= total && <p className="column-note">All {total.toLocaleString()} shown</p>}{!total && !(over === column && dragging) && <p className="column-empty">No leads here</p>}{over === column && dragging && <p className="drop-hint">{column === 'new' ? 'Drop to restart outreach from day zero' : `Move to ${statusMeta[column].label}`}</p>}</div>{total > 0 && <footer className="column-footer">Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</footer>}</article>; })}</section></>}</>;
 }
 
-function ReviewPage({ snapshot, action, onResolved, loading, role }: { snapshot: Snapshot; action: DashboardAction; onResolved: (id: string, choice: ReviewChoice) => void; loading: boolean; role: StaffUser['role'] }) {
+function ReviewPage({ snapshot, action, onResolved, loading, role }: { snapshot: Snapshot; action: DashboardAction; onResolved: (id: string, choice: ReviewChoice) => void; loading: boolean; role: Viewer['role'] }) {
   const router = useRouter();
   const flagged = useMemo(() => snapshot.leads.filter(inReviewQueue), [snapshot.leads]);
   const [group, setGroup] = useState<ReviewGroup | 'all'>('all');
@@ -1076,6 +1093,7 @@ function StrideSyncPanel() {
 
 function AdministrationPage({ snapshot, action }: { snapshot: Snapshot; action: DashboardAction }) {
   const cards = [
+    ['/administration/team','TM','Team','Add people and choose the offices and services they see.'],
     ['/administration/cadence','CD','Global Cadence Studio','Edit the outreach sequence for future execution.'],
     ['/administration/templates','SM','SMS Template Studio','Manage reusable SMS templates and global cadence messages.'],
     [SMS_AGENT_TEST_PATH,'ST','SMS agent test','Chat with Elliot by text as a test patient. Nothing is sent or saved.'],
@@ -1431,7 +1449,7 @@ function NewTemplateDialog({ onClose, onCreate }: { onClose: () => void; onCreat
   return <ModalShell className="template-dialog" labelId="new-template-title" onClose={onClose}><header><div><h2 id="new-template-title">Add SMS template</h2><p>Create reusable message copy for the outreach team.</p></div><button className="close-button" type="button" onClick={onClose} aria-label="Close template dialog">×</button></header><form onSubmit={submit}><label className="field-label">Template name<input autoFocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} /></label><label className="field-label">Message body<textarea value={body} maxLength={1600} onChange={(event) => setBody(event.target.value)} /></label><footer><button className="secondary" type="button" onClick={onClose}>Cancel</button><button className="primary" type="submit" disabled={saving || !name.trim() || !body.trim()}>{saving ? 'Adding…' : 'Add template'}</button></footer></form></ModalShell>;
 }
 
-function LeadFrame({ detail, tab, action, role, children }: { detail: LeadDetail; tab: string; action: DashboardAction; role: StaffUser['role']; children: ReactNode }) {
+function LeadFrame({ detail, tab, action, role, children }: { detail: LeadDetail; tab: string; action: DashboardAction; role: Viewer['role']; children: ReactNode }) {
   const lead = detail.lead;
   const id = String(lead.id);
   const stage = String(lead.stage ?? 'cadence') as LeadStage;
@@ -1707,7 +1725,7 @@ function CadenceRunCard({ run, index, total, pauses, leadId, callIdsByEvent, onR
   </details>;
 }
 
-function LeadCadencePage({ detail, action, role }: { detail: LeadDetail; action: DashboardAction; role: StaffUser['role'] }) {
+function LeadCadencePage({ detail, action, role }: { detail: LeadDetail; action: DashboardAction; role: Viewer['role'] }) {
   const [unblocking, setUnblocking] = useState(false);
   const runs = splitCadenceRuns(detail.events);
   const current = runs[runs.length - 1] ?? [];
@@ -1767,7 +1785,7 @@ function LeadCadencePage({ detail, action, role }: { detail: LeadDetail; action:
 // The switch reports the number: ON whenever calls and texts to it are blocked,
 // whether the Sheet, a call or this switch did it. Anyone can block; only an
 // admin can unblock, and only through the dialog that decides what happens next.
-function ContactRulesPanel({ detail, action, role, onUnblock }: { detail: LeadDetail; action: DashboardAction; role: StaffUser['role']; onUnblock: () => void }) {
+function ContactRulesPanel({ detail, action, role, onUnblock }: { detail: LeadDetail; action: DashboardAction; role: Viewer['role']; onUnblock: () => void }) {
   const block = (detail.lead.number_block ?? null) as NumberBlock | null;
   const blocked = Boolean(block) || String(detail.lead.status) === 'do_not_contact';
   const canChange = !blocked || role === 'super_admin';

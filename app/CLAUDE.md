@@ -17,9 +17,13 @@ picks the page from the URL on the client.
 | `assistant.tsx` | Staff assistant UI (dock + full page), up to 3 leads per chat, streaming answers; chats kept in browser `localStorage`. |
 | `sms-agent-test.tsx`, `sms-agent-test-data.ts`, `sms-agent-test.module.css` | SMS agent test chat (`/administration/sms-agent-test`, demo 2026-11-02): several chats kept in browser `localStorage`, setup form (who, status, clinic, service, name, birthday, front desk, clock, model), phone-style bubbles, "What Elliot did" panel, copy / reset. Calls `sms-agent-test/options` and `/reply` (sandbox: nothing sent or saved); each `/reply` also sends the chat's earlier actions as `prior_actions`, so Elliot remembers a case change, booking, opt-out etc. from earlier turns. 2026-11-14: a third choice, Live test lead, picks a real is_test lead (`live/leads`) and posts each text to `live/leads/{id}/texts` (stored as a real inbound text, Elliot answers through the real worker, replies saved but not texted); the tab polls `live/leads/{id}/chat` every 2 s while visible and shows the real texts, Elliot's tools, the cadence schedule (skipped steps, hold) and review state; only the lead id is kept in `localStorage`, and the sandbox controls are hidden. Any signed-in staff member; helpers tested in `sms-agent-test-data.test.ts` (`npm run test:sms-agent`). |
 | `try/` | Public demo form at `/try` (conference demo, 2026-11-07; no staff session, so its own route folder): `try-form.tsx` (design A: name, 🇺🇸 +1 / 🇮🇳 +91 mobile (a pasted full number such as "+91 96545 40686" switches the country and drops the code, `readPhone`, 2026-11-10), date of birth, clinic and visit type (both from the database via `GET /api/try` → backend `/api/v1/demo-form/options`; the visit types are the chosen clinic's services; without options the backend's default clinic and service apply, 2026-11-26), consent; after submit a Thanks screen with Text / Call / Booked tiles), `try-data.ts` (formatting, checks, request body; `npm run test:try`), `try.module.css` (always light: redefines `--paper` so the dark theme's input rule stays white). Posts to `api/try`. The lead then runs like a Sheet lead. |
-| `session.ts` | Server-only auth: parses `DASHBOARD_USERS_JSON`, verifies passwords, signs/reads the session cookie, `getStaffUser()`. |
+| `session.ts` | Server-only: signs/reads the session cookie (which staff id, password or Google), checks passwords from `DASHBOARD_USERS_JSON`, `getSession()`. |
+| `staff-backend.ts` | Server-only calls to the backend: turn a proven login into a staff person, `loadViewer()` (`GET me`), identity headers for the proxy. |
+| `google-signin.ts` | Server-only Google sign-in (OpenID Connect code flow with state, nonce, PKCE; token checked with `jose`). `scripts/fake-google.mjs` stands in for Google in tests and local runs. |
+| `viewer.ts` | The signed-in person (`Viewer`), location picker choices, per-person browser storage keys (`userKey`). Any new `localStorage` / `sessionStorage` key must go through `userKey`. |
+| `team.ts`, `team-page.tsx` | Administration -> Team (admins): people, role, offices, services, switch off, reset Google link (rules tested in `team.test.ts`). |
 | `layout.tsx`, `globals.css` | Root layout (theme bootstrap from `localStorage`) and all styles. |
-| `login/` | Login page and form (employee ID + password → `POST /api/auth/login`). |
+| `login/` | Login page and form (Google button, employee ID + password), `messages.ts` (words for every refusal). |
 | `[...route]/page.tsx` | Catch-all route that renders the shell for every dashboard URL. |
 | `api/` | Server routes (see `api/CLAUDE.md`). |
 | `*.test.ts` | Node test runner unit tests (`npm run test:*`). |
@@ -28,7 +32,7 @@ picks the page from the URL on the client.
 
 `/` home · `/leads` (list/board, `?stage=` filter, `?search=`; data from `lead-list` / `lead-board`, not the snapshot) · `/leads/{id}` and its tabs (conversations/sms,
 conversations/calls, cadence, appointments, activity) · `/appointments` · `/review` · `/analytics` ·
-`/administration`, `/administration/cadence`, `/administration/templates`, `/administration/sms-agent-test` (any staff) · `/assistant`
+`/administration`, `/administration/team`, `/administration/cadence`, `/administration/templates`, `/administration/sms-agent-test` (any staff) · `/assistant`
 
 ## Notes
 

@@ -75,22 +75,46 @@ already running. For a fresh installation, copy `.env.example` to `.env` once an
 | --- | --- |
 | `DASHBOARD_API_ORIGIN` | Base URL of the companion backend; production requires HTTPS. |
 | `DASHBOARD_API_TOKEN` | Server-to-server dashboard credential. Never expose it with a `NEXT_PUBLIC_` prefix. |
-| `DASHBOARD_USERS_JSON` | Server-only JSON roster. Requires exactly one `super_admin`; IDs and optional email logins must be unique and passwords at least 12 characters. |
+| `DASHBOARD_USERS_JSON` | Password logins for the transition. Requires exactly one `super_admin`; IDs and optional email logins must be unique and passwords at least 12 characters. |
 | `DASHBOARD_SESSION_SECRET` | At least 32 random characters used to sign 12-hour HttpOnly login cookies. |
+| `DASHBOARD_PASSWORD_LOGIN_ENABLED` | `false` switches password login off and ends open password sessions at once; `DASHBOARD_USERS_JSON` is then not needed. Unset means on; any other value means off. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_BASE_URL` | Google sign-in, see below. The button is hidden until all three are set. |
 
 Only `.env.example` is versioned. Real credentials belong in ignored local environment files or the hosting
 platform's secret manager.
 
 Each roster entry has `id`, `name`, `password`, and `role`, plus an optional `email`. Email is a login alias;
-the stable short ID is used for lead ownership and audit attribution. `DASHBOARD_ALLOWED_EMAILS` and
-`DASHBOARD_STAFF_PASSWORD` are replaced by this per-user roster.
+the short ID must match a person on the backend's staff list (`rpt staff-add --login-id <id>`), or the
+password is refused. The name and role here are no longer used: the staff list decides them.
+
+## People and access
+
+Admins manage people at **Administration -> Team**: name, Google email, role (Admin or Staff), offices and
+services, switch off, reset the Google link. Changes count on the person's next click. The first admin is
+added on the server with `rpt staff-add` (see the backend README).
+
+## Google setup
+
+1. In the Google Cloud console, open **APIs & Services -> OAuth consent screen**. Choose **External** (some
+   people may not have a company address) and publish it. The app asks only for `openid` and `email`.
+2. **Credentials -> Create credentials -> OAuth client ID -> Web application**. Add one authorized redirect
+   address per dashboard host, exactly:
+   - `https://demo.aibolt.ai/api/auth/google/callback`
+   - `http://localhost:3000/api/auth/google/callback` (only for local work, better in a separate client)
+3. Put the values in the dashboard's own environment (`dashboard.env` on the server), never in the backend's
+   `.env` or git: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_BASE_URL=https://demo.aibolt.ai`.
+4. Restart the dashboard. Being in the company domain is not enough: only people on the Team page get in.
+
+To try it without Google: `GOOGLE_CLIENT_ID=x GOOGLE_CLIENT_SECRET=y node scripts/fake-google.mjs 9999`, and
+start the dashboard with the same two values, `GOOGLE_REDIRECT_BASE_URL=http://localhost:3000` and
+`GOOGLE_OIDC_ISSUER=http://localhost:9999`. Never set `GOOGLE_OIDC_ISSUER` on a server.
 
 ## Routes
 
 | Area | Routes |
 | --- | --- |
 | Operations | `/`, `/leads`, `/appointments`, `/review`, `/analytics` |
-| Administration | `/administration`, `/administration/cadence`, `/administration/templates` |
+| Administration | `/administration`, `/administration/team`, `/administration/cadence`, `/administration/templates` |
 | Lead workspace | `/leads/{leadId}` plus conversations, cadence, appointments, and `/activity` (`/history` remains an alias) |
 
 Lead lists and workspaces render only records returned by the dashboard API. They refresh every 20 seconds
@@ -117,6 +141,7 @@ npm run test:display
 npm run test:cadence
 npm run test:auth
 npm run test:dashboard
+npm run test:team
 npm run build
 npm run build:vercel
 npm audit
@@ -126,16 +151,16 @@ npm audit
 expected by Vercel; the checked-in `vercel.json` selects that command automatically.
 
 Vercel Authentication may remain as an outer deployment boundary. Application identity and activity
-attribution come from the server-only roster. Change the roster in the host environment and redeploy to add,
-remove, or update a user; no account-management screen is exposed.
+attribution come from the backend's staff list, managed on the Team page.
 
 ## Production checklist
 
 - Use a stable public HTTPS backend URL.
 - Configure matching high-entropy dashboard tokens in both runtimes.
-- Apply backend migration 031.
+- Apply the backend migrations (062 or newer) and add the first admin with `rpt staff-add`.
+- Deploy the backend and this dashboard together: an older version of either refuses the other.
 - Configure `DASHBOARD_USERS_JSON` with exactly one super admin and set a high-entropy `DASHBOARD_SESSION_SECRET`.
-- Test one super-admin and one employee login after deployment.
+- Test one admin and one one-office staff login after deployment.
 - Keep the CRM owner-only or restricted to approved organization users.
 - For Vercel, enable Vercel Authentication for **All Deployments** and restrict project access to organization
   staff. For Sites, retain the explicit organization email allowlist.

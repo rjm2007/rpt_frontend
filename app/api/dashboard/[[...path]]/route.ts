@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getStaffUser } from '../../../session';
+import { getSession } from '../../../session';
+import { sessionHeaders } from '../../../staff-backend';
 import { backendOrigin } from '../../../dashboard-origin';
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PATCH', 'PUT', 'DELETE']);
 // Every backend route the browser may reach, listed explicitly. A path missing
 // from here is rejected with "dashboard path not allowed", so this must be
-// updated whenever a new dashboard endpoint is added.
-const ALLOWED_PATH = /^(snapshot|clinics|lead-list|lead-board|stride-patients\/\d+|blocked-numbers(?:\/unblock)?|keap-sync|stride-sync|appointment-calendar|appointment-slots|appointment-approvals|appointments|leads(?:\/[0-9a-f-]+(?:\/(?:cadence|contact-rules|stage|sms|outreach-events\/\d+))?)?|review\/[0-9a-f-]+(?:\/resolve)?|cadence-versions(?:\/\d+(?:\/(?:activate|name|permanent))?)?|cadence-steps\/\d+|message-templates(?:\/\d+)?|assistant(?:\/stream)?|sms-agent-test\/(?:reply|options|live\/leads(?:\/[0-9a-f-]+\/(?:texts|chat))?))$/i;
+// updated whenever a new dashboard endpoint is added. Never add session/*: those
+// two turn a login into a person and belong to the login routes only.
+const ALLOWED_PATH = /^(snapshot|me|team(?:\/\d+(?:\/reset-google)?)?|clinics|lead-list|lead-board|stride-patients\/\d+|blocked-numbers(?:\/unblock)?|keap-sync|stride-sync|appointment-calendar|appointment-slots|appointment-approvals|appointments|leads(?:\/[0-9a-f-]+(?:\/(?:cadence|contact-rules|stage|sms|outreach-events\/\d+))?)?|review\/[0-9a-f-]+(?:\/resolve)?|cadence-versions(?:\/\d+(?:\/(?:activate|name|permanent))?)?|cadence-steps\/\d+|message-templates(?:\/\d+)?|assistant(?:\/stream)?|sms-agent-test\/(?:reply|options|live\/leads(?:\/[0-9a-f-]+\/(?:texts|chat))?))$/i;
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   if (!ALLOWED_METHODS.has(request.method)) {
@@ -16,8 +18,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path?: s
   // A valid signed session is required in every environment. The old build
   // allowed an unauthenticated local preview here; that is deliberately gone,
   // because this route reaches real patient data whatever NODE_ENV says.
-  const user = await getStaffUser();
-  if (!user) {
+  const session = await getSession();
+  if (!session) {
     return NextResponse.json({ detail: 'authentication required' }, { status: 401 });
   }
 
@@ -36,7 +38,12 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path?: s
     return NextResponse.json({ detail: 'method not allowed' }, { status: 405 });
   }
   // The paged Leads list / board, the Stride patient view and the clinic directory are read-only.
-  if (/^(clinics|lead-list|lead-board|stride-patients\/\d+)$/.test(relativePath) && request.method !== 'GET') {
+  if (/^(me|clinics|lead-list|lead-board|stride-patients\/\d+)$/.test(relativePath) && request.method !== 'GET') {
+    return NextResponse.json({ detail: 'method not allowed' }, { status: 405 });
+  }
+  if ((relativePath === 'team' && !['GET', 'POST'].includes(request.method))
+      || (/^team\/\d+$/i.test(relativePath) && request.method !== 'PATCH')
+      || (/^team\/\d+\/reset-google$/i.test(relativePath) && request.method !== 'POST')) {
     return NextResponse.json({ detail: 'method not allowed' }, { status: 405 });
   }
   // SMS agent test chat: the sandbox writes nothing; options is read-only, reply is POST only.
@@ -87,9 +94,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path?: s
       headers: {
         'Content-Type': 'application/json',
         'X-Dashboard-Token': token,
-        'X-Dashboard-User-ID': user.employeeId,
-        'X-Dashboard-User-Name': encodeURIComponent(user.displayName),
-        'X-Dashboard-User-Role': user.role,
+        // Only who it is: the backend reads the role, offices and services from its own staff list.
+        ...sessionHeaders(session),
         'X-Trace-ID': crypto.randomUUID(),
       },
       body: requestBody,

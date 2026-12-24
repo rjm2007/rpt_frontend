@@ -1,12 +1,15 @@
 import { redirect } from 'next/navigation';
-import { getDashboardRoster, getStaffUser } from './session';
 import { DashboardShell } from './dashboard-shell';
+import { DashboardUnavailable } from './dashboard-unavailable';
+import { getSession } from './session';
+import { loadViewer } from './staff-backend';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
-  const user = await getStaffUser();
-  if (!user) redirect('/login');
+  const viewer = await loadViewer(await getSession());
+  if (!viewer) redirect('/login');
+  if (viewer === 'unavailable') return <DashboardUnavailable />;
 
-  return <DashboardShell user={user} staff={getDashboardRoster()} />;
+  return <DashboardShell user={viewer} />;
 }

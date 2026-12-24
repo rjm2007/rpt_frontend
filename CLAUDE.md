@@ -19,7 +19,7 @@ production). Vercel stays for a week after the move, then is retired.
 | Path | Contents | Has CLAUDE.md |
 | --- | --- | --- |
 | `app/` | All pages, UI, client helpers, unit tests | yes |
-| `app/api/` | Server routes: login, logout, dashboard proxy | yes |
+| `app/api/` | Server routes: login (password, Google), logout, dashboard proxy | yes |
 | `public/` | `favicon.svg`, `rausch-logo.webp` | |
 | `scripts/start-local.ps1` | Windows-only launcher that also starts the backend API (legacy; on macOS run `npm run dev` with the backend already running) | |
 | `AUDIT.md` | Frontend audit notes | |
@@ -32,7 +32,7 @@ npm ci
 npm run dev            # vinext dev server, backend must be running
 npm run lint
 npm run typecheck
-npm run test:display && npm run test:cadence && npm run test:auth && npm run test:dashboard && npm run test:leads
+npm run test:display && npm run test:cadence && npm run test:auth && npm run test:dashboard && npm run test:leads && npm run test:team
 npm run build:vercel   # what Vercel builds
 ```
 
@@ -42,7 +42,9 @@ npm run build:vercel   # what Vercel builds
 | --- | --- |
 | `DASHBOARD_API_ORIGIN` | Backend base URL (`https://demo.aibolt.ai` on Vercel; must be HTTPS, except `http://api:8000` inside the server's Docker network) |
 | `DASHBOARD_API_TOKEN` | Shared server-to-server token; must equal the backend's `DASHBOARD_API_TOKEN` |
-| `DASHBOARD_USERS_JSON` | Staff roster: id, display name, password (≥12 chars), role; exactly one `super_admin` |
+| `DASHBOARD_USERS_JSON` | Password logins for the transition: id, name, password (≥12 chars), role; exactly one `super_admin`. Only the id and password count now: role, offices and services come from the backend's staff list, which needs a person with the same `login_id` |
+| `DASHBOARD_PASSWORD_LOGIN_ENABLED` | `false` switches password login off and ends open password sessions at once (then `DASHBOARD_USERS_JSON` is not needed). Unset = on |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_BASE_URL` | Google sign-in; the button is hidden unless all three are set. See "Google setup" in `README.md` |
 | `DASHBOARD_SESSION_SECRET` | ≥32 chars; signs the 12-hour `rpt_staff_session` cookie |
 
 ## Rules
@@ -51,4 +53,4 @@ npm run build:vercel   # what Vercel builds
   allowed proxy paths). Change both sides together and deploy them together.
 - A new backend dashboard endpoint must be added to `ALLOWED_PATH` in
   `app/api/dashboard/[[...path]]/route.ts`.
-- Roles are enforced by the backend; the UI only hides controls. Never rely on the UI for permissions.
+- Roles, offices and services are enforced by the backend, read fresh on every request; the UI only hides controls. Never rely on the UI for permissions.
